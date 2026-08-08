@@ -1,0 +1,87 @@
+// Command gather builds an offline, searchable dataset of every project in the
+// awesome-go README. It reuses pkg/catalog for README parsing, fetches live
+// GitHub metrics via batched GraphQL, computes a vitality score, and writes a
+// deterministic projects.jsonl.
+//
+// It is an opt-in utility, fully isolated from the static-site build and CI. It
+// never modifies README.md and reads GITHUB_TOKEN from the environment.
+//
+// Usage:
+//
+//	GITHUB_TOKEN=ghp_xxx go run ./cmd/gather
+//	go run ./cmd/gather -readme README.md -out projects.jsonl -batch 50
+//	go run ./cmd/gather -dry-run   # parse + report only, no network
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log"
+	"os"
+	"time"
+
+	"github.com/avelino/awesome-go/pkg/catalog"
+	"github.com/avelino/awesome-go/pkg/gather"
+)
+
+func main() {
+	readmePath := flag.String("readme", "README.md", "path to the awesome-go README")
+	outPath := flag.String("out", "projects.jsonl", "path to write the JSONL dataset")
+	batchSize := flag.Int("batch", gather.DefaultBatchSize, "repositories per GraphQL request")
+	dryRun := flag.Bool("dry-run", false, "parse and report only; skip all network calls")
+	flag.Parse()
+
+	if err := run(*readmePath, *outPath, *batchSize, *dryRun); err != nil {
+		log.Fatalf("gather: %v", err)
+	}
+}
+
+func run(readmePath, outPath string, batchSize int, dryRun bool) error {
+	_, projects, err := catalog.LoadFromReadme(readmePath)
+	if err != nil {
+		return fmt.Errorf("load catalog: %w", err)
+	}
+
+	gh, other := countHosts(projects)
+	log.Printf("parsed %d projects (%d github, %d other) from %s", len(projects), gh, other, readmePath)
+
+	var metrics map[string]gather.RepositoryData
+	if dryRun {
+		log.Printf("dry-run: skipping GitHub fetch")
+		metrics = map[string]gather.RepositoryData{}
+	} else {
+		token := os.Getenv("GITHUB_TOKEN")
+		fetcher := gather.NewFetcher(token)
+		fetcher.BatchSize = batchSize
+
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+
+		log.Printf("fetching GitHub metrics in batches of %d ...", batchSize)
+		metrics, err = fetcher.FetchAll(ctx, projects)
+		if err != nil {
+			return fmt.Errorf("fetch metrics: %w", err)
+		}
+		log.Printf("fetched metrics for %d repositories", len(metrics))
+	}
+
+	enriched := gather.Assemble(projects, metrics, time.Now().UTC())
+	if err := gather.WriteJSONL(outPath, enriched); err != nil {
+		return fmt.Errorf("write dataset: %w", err)
+	}
+
+	log.Printf("wrote %d records to %s", len(enriched), outPath)
+	return nil
+}
+
+func countHosts(projects []*catalog.Project) (github, other int) {
+	for _, p := range projects {
+		if p.Host == "github" {
+			github++
+		} else {
+			other++
+		}
+	}
+	return github, other
+}
