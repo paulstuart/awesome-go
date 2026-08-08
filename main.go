@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"embed"
 	"encoding/json"
-	"errors"
 	"fmt"
 	template2 "html/template"
 	"io"
@@ -18,61 +17,17 @@ import (
 	"text/template"
 	"time"
 
+	"github.com/avelino/awesome-go/pkg/catalog"
 	"github.com/avelino/awesome-go/pkg/markdown"
 	cp "github.com/otiai10/copy"
 
 	"github.com/PuerkitoBio/goquery"
-	"github.com/avelino/awesome-go/pkg/slug"
 )
-
-// Link contains info about awesome url
-type Link struct {
-	Title       string
-	URL         string
-	Description string
-	ProjectSlug string // non-empty if project page exists → internal link
-}
-
-// Category describe link category
-type Category struct {
-	Title       string
-	Slug        string
-	Description string
-	Links       []Link
-}
-
-// RepoMeta holds metadata fetched from GitHub/GitLab API
-type RepoMeta struct {
-	Stars      int      `json:"stars"`
-	Forks      int      `json:"forks"`
-	License    string   `json:"license"`
-	Language   string   `json:"language"`
-	Topics     []string `json:"topics"`
-	LastPush   string   `json:"last_push"`
-	OpenIssues int      `json:"open_issues"`
-	Archived   bool     `json:"archived"`
-	FetchedAt  string   `json:"fetched_at"`
-}
-
-// Project represents an individual project page
-type Project struct {
-	Title         string
-	URL           string
-	Description   string
-	Slug          string
-	Host          string // "github" or "gitlab"
-	Owner         string
-	Repo          string
-	Meta          *RepoMeta
-	CategoryTitle string
-	CategorySlug  string
-	Related       []Link
-}
 
 // SitemapData holds data for sitemap generation
 type SitemapData struct {
-	Categories map[string]Category
-	Projects   []*Project
+	Categories map[string]catalog.Category
+	Projects   []*catalog.Project
 }
 
 // Source files
@@ -85,6 +40,7 @@ var staticFiles = []string{
 }
 
 // Templates
+//
 //go:embed tmpl/*.tmpl.html tmpl/*.tmpl.xml
 var tplFs embed.FS
 
@@ -132,12 +88,12 @@ func buildStaticSite() error {
 		return fmt.Errorf("create goquery instance: %w", err)
 	}
 
-	categories, err := extractCategories(doc)
+	categories, err := catalog.ExtractCategories(doc)
 	if err != nil {
 		return fmt.Errorf("extract categories: %w", err)
 	}
 
-	projects := buildProjects(categories)
+	projects := catalog.BuildProjects(categories)
 	if err := fetchProjectMeta(projects); err != nil {
 		return fmt.Errorf("fetch project metadata: %w", err)
 	}
@@ -202,7 +158,7 @@ func mkdirAll(path string) error {
 	return nil
 }
 
-func renderCategories(categories map[string]Category) error {
+func renderCategories(categories map[string]catalog.Category) error {
 	for _, category := range categories {
 		categoryDir := filepath.Join(outDir, category.Slug)
 		if err := mkdirAll(categoryDir); err != nil {
@@ -240,7 +196,7 @@ func renderCategories(categories map[string]Category) error {
 	return nil
 }
 
-func renderSitemap(categories map[string]Category, projects []*Project) error {
+func renderSitemap(categories map[string]catalog.Category, projects []*catalog.Project) error {
 	f, err := os.Create(outSitemapFile)
 	if err != nil {
 		return fmt.Errorf("create sitemap file `%s`: %w", outSitemapFile, err)
@@ -260,102 +216,7 @@ func renderSitemap(categories map[string]Category, projects []*Project) error {
 	return nil
 }
 
-func extractCategories(doc *goquery.Document) (map[string]Category, error) {
-	categories := make(map[string]Category)
-	var rootErr error
-
-	contentsHeading := doc.Find("body #contents")
-	// Support both direct <ul> sibling and <ul> wrapped in <details>
-	contentsList := contentsHeading.NextFiltered("ul")
-	if contentsList.Length() == 0 {
-		contentsList = contentsHeading.NextFiltered("details").Find("ul").First()
-	}
-
-	contentsList.
-		Find("ul").
-		EachWithBreak(func(_ int, selUl *goquery.Selection) bool {
-			if rootErr != nil {
-				return false
-			}
-
-			selUl.
-				Find("li a").
-				EachWithBreak(func(_ int, s *goquery.Selection) bool {
-					selector, exists := s.Attr("href")
-					if !exists {
-						return true
-					}
-
-					category, err := extractCategory(doc, selector)
-					if err != nil {
-						// Skip entries without links (e.g. #contents, #awesome-go)
-						return true
-					}
-
-					categories[selector] = *category
-
-					return true
-				})
-
-			return true
-		})
-
-	if rootErr != nil {
-		return nil, fmt.Errorf("extract categories: %w", rootErr)
-	}
-
-	return categories, nil
-}
-
-func extractCategory(doc *goquery.Document, selector string) (*Category, error) {
-	var category Category
-	var err error
-
-	doc.Find(selector).EachWithBreak(func(_ int, selCatHeader *goquery.Selection) bool {
-		selDescr := selCatHeader.NextFiltered("p")
-		// FIXME: bug. this would select links from all neighboring
-		// sub-categories until the next category. To prevent this we should
-		// find only first ul
-		ul := selCatHeader.NextFilteredUntil("ul", "h2")
-
-		var links []Link
-		ul.Find("li").Each(func(_ int, selLi *goquery.Selection) {
-			selLink := selLi.Find("a")
-			url, _ := selLink.Attr("href")
-			link := Link{
-				Title: selLink.Text(),
-				// FIXME(kazhuravlev): Title contains only title but
-				// 	description contains Title + description
-				Description: selLi.Text(),
-				URL:         url,
-			}
-			links = append(links, link)
-		})
-
-		// FIXME: In this case we would have an empty category in main index.html with link to 404 page.
-		if len(links) == 0 {
-			err = errors.New("category does not contain links")
-			return false
-		}
-
-		category = Category{
-			Slug:        slug.Generate(selCatHeader.Text()),
-			Title:       selCatHeader.Text(),
-			Description: selDescr.Text(),
-			Links:       links,
-		}
-
-		return true
-	})
-
-	if err != nil {
-		return nil, fmt.Errorf("build a category: %w", err)
-	}
-
-	return &category, nil
-}
-
-func rewriteLinksInIndex(doc *goquery.Document, categories map[string]Category) error {
+func rewriteLinksInIndex(doc *goquery.Document, categories map[string]catalog.Category) error {
 	var iterErr error
 	doc.
 		Find("body #content ul li ul li a").
@@ -435,91 +296,8 @@ func renderIndex(srcFilename, outFilename string) error {
 	return nil
 }
 
-// parseRepoURL extracts host, owner, and repo from a GitHub or GitLab URL
-func parseRepoURL(rawURL string) (host, owner, repo string, ok bool) {
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return "", "", "", false
-	}
-
-	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-
-	switch u.Hostname() {
-	case "github.com":
-		if len(parts) < 2 {
-			return "", "", "", false
-		}
-		return "github", parts[0], parts[1], true
-	case "gitlab.com":
-		if len(parts) < 2 {
-			return "", "", "", false
-		}
-		return "gitlab", parts[0], parts[len(parts)-1], true
-	}
-
-	return "", "", "", false
-}
-
-// buildProjects creates Project structs from category links and sets internal link slugs
-func buildProjects(categories map[string]Category) []*Project {
-	var projects []*Project
-
-	for key, cat := range categories {
-		for i, link := range cat.Links {
-			host, owner, repo, ok := parseRepoURL(link.URL)
-			if !ok {
-				continue
-			}
-
-			projectSlug := slug.Generate(repo + "-" + owner + "-" + host)
-			cat.Links[i].ProjectSlug = projectSlug
-
-			p := &Project{
-				Title:         link.Title,
-				URL:           link.URL,
-				Description:   link.Description,
-				Slug:          projectSlug,
-				Host:          host,
-				Owner:         owner,
-				Repo:          repo,
-				CategoryTitle: cat.Title,
-				CategorySlug:  cat.Slug,
-			}
-			projects = append(projects, p)
-		}
-		categories[key] = cat
-	}
-
-	// Populate Related: group by category, pick up to 10 siblings
-	byCat := make(map[string][]*Project)
-	for _, p := range projects {
-		byCat[p.CategorySlug] = append(byCat[p.CategorySlug], p)
-	}
-	for _, p := range projects {
-		var related []Link
-		for _, s := range byCat[p.CategorySlug] {
-			if s.Slug == p.Slug {
-				continue
-			}
-			related = append(related, Link{
-				Title:       s.Title,
-				URL:         s.URL,
-				Description: s.Description,
-				ProjectSlug: s.Slug,
-			})
-			if len(related) >= 10 {
-				break
-			}
-		}
-		p.Related = related
-	}
-
-	fmt.Printf("Built %d project pages\n", len(projects))
-	return projects
-}
-
 // fetchProjectMeta fetches metadata from GitHub/GitLab APIs with file-per-repo caching
-func fetchProjectMeta(projects []*Project) error {
+func fetchProjectMeta(projects []*catalog.Project) error {
 	if os.Getenv("AWESOME_SKIP_FETCH") != "" {
 		log.Println("AWESOME_SKIP_FETCH set, skipping metadata fetch")
 		return nil
@@ -536,7 +314,7 @@ func fetchProjectMeta(projects []*Project) error {
 			continue
 		}
 
-		var meta *RepoMeta
+		var meta *catalog.RepoMeta
 		switch p.Host {
 		case "github":
 			meta = fetchGitHubMeta(client, p.Owner, p.Repo, token)
@@ -560,17 +338,17 @@ func fetchProjectMeta(projects []*Project) error {
 	return nil
 }
 
-func cacheFilePath(p *Project) string {
+func cacheFilePath(p *catalog.Project) string {
 	return filepath.Join(".cache", "repos", p.Owner, p.Repo+".json")
 }
 
-func readCachedMeta(p *Project) (*RepoMeta, error) {
+func readCachedMeta(p *catalog.Project) (*catalog.RepoMeta, error) {
 	data, err := os.ReadFile(cacheFilePath(p))
 	if err != nil {
 		return nil, err
 	}
 
-	var meta RepoMeta
+	var meta catalog.RepoMeta
 	if err := json.Unmarshal(data, &meta); err != nil {
 		return nil, err
 	}
@@ -586,7 +364,7 @@ func readCachedMeta(p *Project) (*RepoMeta, error) {
 	return &meta, nil
 }
 
-func writeCachedMeta(p *Project, meta *RepoMeta) error {
+func writeCachedMeta(p *catalog.Project, meta *catalog.RepoMeta) error {
 	path := cacheFilePath(p)
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
@@ -600,7 +378,7 @@ func writeCachedMeta(p *Project, meta *RepoMeta) error {
 	return os.WriteFile(path, data, 0644)
 }
 
-func fetchGitHubMeta(client *http.Client, owner, repo, token string) *RepoMeta {
+func fetchGitHubMeta(client *http.Client, owner, repo, token string) *catalog.RepoMeta {
 	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/%s", owner, repo)
 	req, err := http.NewRequest("GET", apiURL, nil)
 	if err != nil {
@@ -656,7 +434,7 @@ func fetchGitHubMeta(client *http.Client, owner, repo, token string) *RepoMeta {
 		}
 	}
 
-	return &RepoMeta{
+	return &catalog.RepoMeta{
 		Stars:      ghRepo.StargazersCount,
 		Forks:      ghRepo.ForksCount,
 		License:    license,
@@ -668,7 +446,7 @@ func fetchGitHubMeta(client *http.Client, owner, repo, token string) *RepoMeta {
 	}
 }
 
-func fetchGitLabMeta(client *http.Client, projectURL string) *RepoMeta {
+func fetchGitLabMeta(client *http.Client, projectURL string) *catalog.RepoMeta {
 	u, err := url.Parse(projectURL)
 	if err != nil {
 		return nil
@@ -697,9 +475,9 @@ func fetchGitLabMeta(client *http.Client, projectURL string) *RepoMeta {
 	}
 
 	var glProject struct {
-		StarCount       int `json:"star_count"`
-		ForksCount      int `json:"forks_count"`
-		License         *struct {
+		StarCount  int `json:"star_count"`
+		ForksCount int `json:"forks_count"`
+		License    *struct {
 			Key string `json:"key"`
 		} `json:"license"`
 		Topics          []string `json:"topics"`
@@ -724,7 +502,7 @@ func fetchGitLabMeta(client *http.Client, projectURL string) *RepoMeta {
 		}
 	}
 
-	return &RepoMeta{
+	return &catalog.RepoMeta{
 		Stars:      glProject.StarCount,
 		Forks:      glProject.ForksCount,
 		License:    license,
@@ -736,7 +514,7 @@ func fetchGitLabMeta(client *http.Client, projectURL string) *RepoMeta {
 	}
 }
 
-func renderProjects(projects []*Project) error {
+func renderProjects(projects []*catalog.Project) error {
 	for _, p := range projects {
 		projectDir := filepath.Join(outDir, p.CategorySlug, p.Slug)
 		if err := mkdirAll(projectDir); err != nil {
