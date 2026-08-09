@@ -13,7 +13,7 @@ func TestBuildQuery(t *testing.T) {
 		{Owner: "avelino", Repo: "awesome-go"},
 		{Owner: "with\"quote", Repo: "odd-name"},
 	}
-	query, aliasToKey := buildQuery(chunk)
+	query, aliasToKey := buildQuery(chunk, "2025-01-01T00:00:00Z")
 
 	if len(aliasToKey) != 2 {
 		t.Fatalf("expected 2 aliases, got %d", len(aliasToKey))
@@ -38,7 +38,8 @@ func TestAssembleMergesMetrics(t *testing.T) {
 	metrics := map[string]RepositoryData{
 		"avelino/awesome-go": {
 			StargazerCount: 1000, ForkCount: 200, PushedAt: time.Now().Format(time.RFC3339),
-			Issues: Count{TotalCount: 5}, PullRequests: Count{TotalCount: 2},
+			OpenIssues: Count{TotalCount: 5}, ClosedIssues: Count{TotalCount: 45},
+			OpenPRs: Count{TotalCount: 2}, MergedPRs: Count{TotalCount: 30}, ClosedPRs: Count{TotalCount: 10},
 			LicenseInfo: &struct {
 				SpdxID string `json:"spdxId"`
 				Name   string `json:"name"`

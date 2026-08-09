@@ -74,11 +74,14 @@ func (f *Fetcher) FetchAll(ctx context.Context, projects []*catalog.Project) (ma
 		size = DefaultBatchSize
 	}
 
+	// Window for the commit-activity signal (commits in the last 90 days).
+	since := time.Now().AddDate(0, 0, -90).UTC().Format(time.RFC3339)
+
 	for start := 0; start < len(batch); start += size {
 		end := min(start+size, len(batch))
 		chunk := batch[start:end]
 
-		data, err := f.fetchChunk(ctx, chunk)
+		data, err := f.fetchChunk(ctx, chunk, since)
 		if err != nil {
 			return results, fmt.Errorf("fetch batch %d-%d: %w", start, end, err)
 		}
@@ -90,8 +93,8 @@ func (f *Fetcher) FetchAll(ctx context.Context, projects []*catalog.Project) (ma
 
 // fetchChunk builds an aliased query for chunk, executes it, and maps the
 // aliases back to "owner/repo" keys.
-func (f *Fetcher) fetchChunk(ctx context.Context, chunk []*catalog.Project) (map[string]RepositoryData, error) {
-	query, aliasToKey := buildQuery(chunk)
+func (f *Fetcher) fetchChunk(ctx context.Context, chunk []*catalog.Project, since string) (map[string]RepositoryData, error) {
+	query, aliasToKey := buildQuery(chunk, since)
 
 	body, err := json.Marshal(GraphQLRequest{Query: query})
 	if err != nil {
@@ -141,7 +144,9 @@ func (f *Fetcher) fetchChunk(ctx context.Context, chunk []*catalog.Project) (map
 
 // buildQuery constructs a single GraphQL document aliasing each repo as r0,
 // r1, … and returns the alias→"owner/repo" mapping needed to demux the reply.
-func buildQuery(chunk []*catalog.Project) (query string, aliasToKey map[string]string) {
+// since bounds the commit-activity window (RFC 3339); connection counts that
+// reuse the same field (issues, pullRequests) are aliased so they can coexist.
+func buildQuery(chunk []*catalog.Project, since string) (query string, aliasToKey map[string]string) {
 	aliasToKey = make(map[string]string, len(chunk))
 
 	var b strings.Builder
@@ -155,10 +160,22 @@ func buildQuery(chunk []*catalog.Project) (query string, aliasToKey map[string]s
 		b.WriteString("    stargazerCount\n")
 		b.WriteString("    forkCount\n")
 		b.WriteString("    pushedAt\n")
+		b.WriteString("    createdAt\n")
 		b.WriteString("    isArchived\n")
+		b.WriteString("    isFork\n")
+		b.WriteString("    isEmpty\n")
+		b.WriteString("    isDisabled\n")
 		b.WriteString("    licenseInfo { spdxId name }\n")
-		b.WriteString("    issues(states: OPEN) { totalCount }\n")
-		b.WriteString("    pullRequests(states: OPEN) { totalCount }\n")
+		b.WriteString("    openIssues: issues(states: OPEN) { totalCount }\n")
+		b.WriteString("    closedIssues: issues(states: CLOSED) { totalCount }\n")
+		b.WriteString("    openPRs: pullRequests(states: OPEN) { totalCount }\n")
+		b.WriteString("    mergedPRs: pullRequests(states: MERGED) { totalCount }\n")
+		b.WriteString("    closedPRs: pullRequests(states: CLOSED) { totalCount }\n")
+		b.WriteString("    releases(first: 1, orderBy: {field: CREATED_AT, direction: DESC}) {\n")
+		b.WriteString("      totalCount\n")
+		b.WriteString("      nodes { publishedAt tagName }\n")
+		b.WriteString("    }\n")
+		fmt.Fprintf(&b, "    defaultBranchRef { target { ... on Commit { history(since: %s) { totalCount } } } }\n", strconv.Quote(since))
 		b.WriteString("  }\n")
 	}
 	b.WriteString("}\n")

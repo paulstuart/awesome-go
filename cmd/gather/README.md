@@ -55,15 +55,25 @@ compressed variant, which defeats that.
 | `category_slug`  | string  | Slugified category.                                    |
 | `host`           | string  | `github` or `gitlab`.                                  |
 | `owner` / `repo` | string  | Parsed from the URL.                                   |
-| `metrics_ok`     | bool    | `true` when live metrics were fetched (GitHub only).   |
-| `stars`          | int     | Stargazer count.                                       |
-| `forks`          | int     | Fork count.                                            |
-| `open_issues`    | int     | Open issues.                                           |
-| `open_prs`       | int     | Open pull requests.                                    |
-| `license`        | string  | SPDX id (e.g. `MIT`), when known.                      |
-| `archived`       | bool    | Whether the repo is archived.                          |
-| `last_pushed_at` | string  | RFC 3339 timestamp of the last push.                   |
-| `vitality_score` | float   | 0–100 health score (see below).                        |
+| `metrics_ok`       | bool   | `true` when live metrics were fetched (GitHub only).   |
+| `stars`            | int    | Stargazer count.                                       |
+| `forks`            | int    | Fork count.                                            |
+| `open_issues`      | int    | Open issues.                                           |
+| `closed_issues`    | int    | Closed issues.                                         |
+| `open_prs`         | int    | Open pull requests.                                    |
+| `merged_prs`       | int    | Merged pull requests.                                  |
+| `closed_prs`       | int    | Closed-unmerged pull requests.                         |
+| `commits_90d`      | int    | Commits on the default branch in the last ~90 days.    |
+| `releases`         | int    | Total published releases.                              |
+| `last_release_at`  | string | RFC 3339 timestamp of the most recent release.         |
+| `license`          | string | SPDX id (e.g. `MIT`), when known.                      |
+| `archived`         | bool   | Whether the repo is archived.                          |
+| `is_fork`          | bool   | Whether the repo is a fork.                            |
+| `created_at`       | string | RFC 3339 repo creation timestamp.                      |
+| `last_pushed_at`   | string | RFC 3339 timestamp of the last push.                   |
+| `issue_resolution` | float  | `closed / (open + closed)` issues; `1.0` if none.      |
+| `pr_merge_rate`    | float  | `merged / (merged + closed-unmerged)` PRs; `1.0` if none. |
+| `vitality_score`   | float  | 0–100 blended health score (see below).                |
 
 Non-GitHub projects (GitLab links) and repositories GitHub returns as `null`
 (renamed, deleted, or private) keep `metrics_ok: false` with zero-valued
@@ -82,19 +92,29 @@ grep -i queue projects.jsonl | jq '{name, category, stars, url}'
 
 ## Vitality score
 
-A transparent 0–100 blend of three signals (weights sum to 100). Archived
-repositories always score 0.
+A transparent 0–100 blend of four signals (weights sum to 100). Repositories
+that are archived, disabled, or empty always score 0.
 
-| Component     | Weight | Definition                                                             |
-| ------------- | ------ | ---------------------------------------------------------------------- |
-| Recency       | 45     | Linear decay from 1.0 (pushed today) to 0.0 at ~2 years since push.    |
-| Popularity    | 35     | `log10(stars)` normalized so ~50k stars saturates to 1.0.              |
-| Maintenance   | 20     | 1.0 with no open issues, decaying as the backlog grows relative to stars. |
+| Component   | Weight | Definition                                                                 |
+| ----------- | ------ | -------------------------------------------------------------------------- |
+| Activity    | 40     | `max` of (commits in the last ~90 days, log-scaled) and (push recency, linear decay to 0 at ~2 years). |
+| Popularity  | 25     | `log10(stars)` normalized so ~50k stars saturates to 1.0.                  |
+| Momentum    | 10     | `log10(stars / year since creation)`, so young fast-growers aren't buried under old giants; ~5k stars/year saturates. |
+| Maintenance | 25     | Blend of issue-resolution ratio (0.4), PR merge rate (0.3), and an open-issue backlog penalty (0.3). |
 
-The maintenance term divides open issues by `stars + 50`, so popular projects
-are not penalized for simply attracting more reports, and low-star projects are
-not judged too harshly on a single open issue. The formula lives in
-[`vitality.go`](../../pkg/gather/vitality.go) and is unit-tested.
+Two deliberate choices: **activity** takes the *max* of commit throughput and
+push recency, so a burst of recent work or steady pushes both count, and commit
+volume resists single-commit gaming that `pushed_at` alone is prone to. Each
+**maintenance** sub-signal defaults to `1.0` when there is nothing to judge
+(e.g. a small library with no issues), and the backlog term divides open issues
+by `stars + 50` so popular projects aren't penalized for attracting more
+reports. The formula lives in [`vitality.go`](../../pkg/gather/vitality.go) and
+is unit-tested.
+
+A known limitation: a large, previously-popular project that has gone quiet but
+is not formally archived still earns its popularity/maintenance weight, so it
+floors around the mid-range rather than near 0. A future deps.dev / OpenSSF
+Scorecard pass (real adoption + a "maintained" signal) would address this.
 
 ## Design
 
@@ -111,5 +131,6 @@ link/category extraction. On top of that it adds:
 ## Regenerating
 
 Re-run the command to refresh the dataset. A full run fetches ~2,800
-repositories in ~3 minutes and is safe to repeat; output is deterministic, so
-re-running with no upstream changes produces an identical file.
+repositories in ~7 minutes and is safe to repeat; output is deterministic
+(apart from the metric values themselves), so re-running produces a file that
+differs only where upstream metrics changed.

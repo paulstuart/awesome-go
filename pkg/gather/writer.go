@@ -33,13 +33,23 @@ func Assemble(projects []*catalog.Project, metrics map[string]RepositoryData, no
 			ep.MetricsOK = true
 			ep.Stars = data.StargazerCount
 			ep.Forks = data.ForkCount
-			ep.OpenIssues = data.Issues.TotalCount
-			ep.OpenPRs = data.PullRequests.TotalCount
+			ep.OpenIssues = data.OpenIssues.TotalCount
+			ep.ClosedIssues = data.ClosedIssues.TotalCount
+			ep.OpenPRs = data.OpenPRs.TotalCount
+			ep.MergedPRs = data.MergedPRs.TotalCount
+			ep.ClosedPRs = data.ClosedPRs.TotalCount
+			ep.Commits90d = data.commits90d()
+			ep.Releases = data.Releases.TotalCount
+			ep.LastReleaseAt = data.lastReleaseAt()
 			ep.Archived = data.IsArchived
+			ep.IsFork = data.IsFork
+			ep.CreatedAt = data.CreatedAt
 			ep.LastPushedAt = data.PushedAt
 			if data.LicenseInfo != nil {
 				ep.License = data.LicenseInfo.SpdxID
 			}
+			ep.IssueResolution = round3(IssueResolution(data))
+			ep.PRMergeRate = round3(PRMergeRate(data))
 			ep.VitalityScore = Vitality(data, now)
 		}
 

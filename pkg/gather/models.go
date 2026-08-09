@@ -22,15 +22,27 @@ type EnrichedProject struct {
 
 	// Metrics — populated only when MetricsOK is true (GitHub repos with a
 	// successful GraphQL fetch). GitLab and unreachable repos keep zero values.
-	MetricsOK     bool    `json:"metrics_ok"`
-	Stars         int     `json:"stars"`
-	Forks         int     `json:"forks"`
-	OpenIssues    int     `json:"open_issues"`
-	OpenPRs       int     `json:"open_prs"`
-	License       string  `json:"license"`
-	Archived      bool    `json:"archived"`
-	LastPushedAt  string  `json:"last_pushed_at"`
-	VitalityScore float64 `json:"vitality_score"`
+	MetricsOK     bool   `json:"metrics_ok"`
+	Stars         int    `json:"stars"`
+	Forks         int    `json:"forks"`
+	OpenIssues    int    `json:"open_issues"`
+	ClosedIssues  int    `json:"closed_issues"`
+	OpenPRs       int    `json:"open_prs"`
+	MergedPRs     int    `json:"merged_prs"`
+	ClosedPRs     int    `json:"closed_prs"`
+	Commits90d    int    `json:"commits_90d"`
+	Releases      int    `json:"releases"`
+	LastReleaseAt string `json:"last_release_at"`
+	License       string `json:"license"`
+	Archived      bool   `json:"archived"`
+	IsFork        bool   `json:"is_fork"`
+	CreatedAt     string `json:"created_at"`
+	LastPushedAt  string `json:"last_pushed_at"`
+
+	// Derived signals (exposed for search/filtering).
+	IssueResolution float64 `json:"issue_resolution"` // closed / (open+closed)
+	PRMergeRate     float64 `json:"pr_merge_rate"`    // merged / (merged+closed-unmerged)
+	VitalityScore   float64 `json:"vitality_score"`   // 0-100 blended health
 }
 
 // GraphQLRequest is the POST body sent to the GitHub GraphQL endpoint.
@@ -51,19 +63,62 @@ type GraphQLResponse struct {
 }
 
 // RepositoryData mirrors the subset of GitHub's Repository object we request.
+// Connection fields are aliased in the query (openIssues, closedIssues, …) so
+// several counts of the same underlying field can coexist in one selection.
 type RepositoryData struct {
 	NameWithOwner  string `json:"nameWithOwner"`
 	Description    string `json:"description"`
 	StargazerCount int    `json:"stargazerCount"`
 	ForkCount      int    `json:"forkCount"`
 	PushedAt       string `json:"pushedAt"`
+	CreatedAt      string `json:"createdAt"`
 	IsArchived     bool   `json:"isArchived"`
-	Issues         Count  `json:"issues"`
-	PullRequests   Count  `json:"pullRequests"`
-	LicenseInfo    *struct {
+	IsFork         bool   `json:"isFork"`
+	IsEmpty        bool   `json:"isEmpty"`
+	IsDisabled     bool   `json:"isDisabled"`
+
+	OpenIssues   Count `json:"openIssues"`
+	ClosedIssues Count `json:"closedIssues"`
+	OpenPRs      Count `json:"openPRs"`
+	MergedPRs    Count `json:"mergedPRs"`
+	ClosedPRs    Count `json:"closedPRs"`
+
+	Releases struct {
+		TotalCount int `json:"totalCount"`
+		Nodes      []struct {
+			PublishedAt string `json:"publishedAt"`
+			TagName     string `json:"tagName"`
+		} `json:"nodes"`
+	} `json:"releases"`
+
+	// DefaultBranchRef is nil for empty repositories.
+	DefaultBranchRef *struct {
+		Target struct {
+			History Count `json:"history"`
+		} `json:"target"`
+	} `json:"defaultBranchRef"`
+
+	LicenseInfo *struct {
 		SpdxID string `json:"spdxId"`
 		Name   string `json:"name"`
 	} `json:"licenseInfo"`
+}
+
+// commits90d returns the number of commits on the default branch within the
+// query's since-window (0 when the branch ref is absent).
+func (r RepositoryData) commits90d() int {
+	if r.DefaultBranchRef == nil {
+		return 0
+	}
+	return r.DefaultBranchRef.Target.History.TotalCount
+}
+
+// lastReleaseAt returns the publish timestamp of the most recent release, if any.
+func (r RepositoryData) lastReleaseAt() string {
+	if len(r.Releases.Nodes) == 0 {
+		return ""
+	}
+	return r.Releases.Nodes[0].PublishedAt
 }
 
 // Count is the GraphQL totalCount wrapper used by connections (issues, PRs).
