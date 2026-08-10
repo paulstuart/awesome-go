@@ -91,8 +91,12 @@ func (f *Fetcher) FetchAll(ctx context.Context, projects []*catalog.Project) (ma
 	return results, nil
 }
 
-// fetchChunk builds an aliased query for chunk, executes it, and maps the
-// aliases back to "owner/repo" keys.
+// maxRetries is the number of extra attempts for a batch on a transient error
+// (network failure or a 429/5xx from GitHub) before giving up.
+const maxRetries = 4
+
+// fetchChunk builds an aliased query for chunk, executes it (with retry on
+// transient errors), and maps the aliases back to "owner/repo" keys.
 func (f *Fetcher) fetchChunk(ctx context.Context, chunk []*catalog.Project, since string) (map[string]RepositoryData, error) {
 	query, aliasToKey := buildQuery(chunk, since)
 
@@ -101,26 +105,9 @@ func (f *Fetcher) fetchChunk(ctx context.Context, chunk []*catalog.Project, sinc
 		return nil, fmt.Errorf("marshal query: %w", err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, githubGraphQLEndpoint, bytes.NewReader(body))
+	raw, err := f.doWithRetry(ctx, body)
 	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+f.Token)
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := f.HTTPClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("execute request: %w", err)
-	}
-	defer resp.Body.Close()
-
-	raw, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("read response: %w", err)
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("github returned %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		return nil, err
 	}
 
 	var gqlResp GraphQLResponse
@@ -140,6 +127,67 @@ func (f *Fetcher) fetchChunk(ctx context.Context, chunk []*catalog.Project, sinc
 	}
 
 	return out, nil
+}
+
+// doWithRetry POSTs body to the GraphQL endpoint, retrying on transient errors
+// (network failures and 429/5xx responses) with exponential backoff. It returns
+// the raw 200 response body, or the last error after exhausting retries.
+func (f *Fetcher) doWithRetry(ctx context.Context, body []byte) ([]byte, error) {
+	var lastErr error
+	for attempt := 0; attempt <= maxRetries; attempt++ {
+		if attempt > 0 {
+			// Exponential backoff: 1s, 2s, 4s, 8s (context-aware).
+			backoff := time.Duration(1<<(attempt-1)) * time.Second
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(backoff):
+			}
+		}
+
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, githubGraphQLEndpoint, bytes.NewReader(body))
+		if err != nil {
+			return nil, fmt.Errorf("create request: %w", err)
+		}
+		req.Header.Set("Authorization", "Bearer "+f.Token)
+		req.Header.Set("Content-Type", "application/json")
+
+		resp, err := f.HTTPClient.Do(req)
+		if err != nil {
+			lastErr = fmt.Errorf("execute request: %w", err)
+			continue // network error — retry
+		}
+
+		raw, readErr := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if readErr != nil {
+			lastErr = fmt.Errorf("read response: %w", readErr)
+			continue
+		}
+
+		if resp.StatusCode == http.StatusOK {
+			return raw, nil
+		}
+
+		lastErr = fmt.Errorf("github returned %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		if !isTransientStatus(resp.StatusCode) {
+			return nil, lastErr // permanent (e.g. 401/403) — do not retry
+		}
+	}
+	return nil, fmt.Errorf("giving up after %d retries: %w", maxRetries, lastErr)
+}
+
+// isTransientStatus reports whether an HTTP status is worth retrying.
+func isTransientStatus(code int) bool {
+	switch code {
+	case http.StatusTooManyRequests, // 429
+		http.StatusInternalServerError, // 500
+		http.StatusBadGateway,          // 502
+		http.StatusServiceUnavailable,  // 503
+		http.StatusGatewayTimeout:      // 504
+		return true
+	}
+	return false
 }
 
 // buildQuery constructs a single GraphQL document aliasing each repo as r0,

@@ -32,12 +32,13 @@ go run ./cmd/gather -dry-run
 
 ### Flags
 
-| Flag       | Default          | Description                              |
-| ---------- | ---------------- | ---------------------------------------- |
-| `-readme`  | `README.md`      | Path to the awesome-go README.           |
-| `-out`     | `projects.jsonl` | Path to write the JSONL dataset.         |
-| `-batch`   | `50`             | Repositories per GraphQL request.        |
-| `-dry-run` | `false`          | Parse and report only; skip the network. |
+| Flag       | Default          | Description                                                        |
+| ---------- | ---------------- | ----------------------------------------------------------------- |
+| `-readme`  | `README.md`      | Path to the awesome-go README.                                    |
+| `-out`     | `projects.jsonl` | Path to write the JSONL dataset.                                  |
+| `-batch`   | `50`             | Repositories per GraphQL request.                                 |
+| `-dry-run` | `false`          | Parse and report only; skip the network.                          |
+| `-enrich`  | `false`          | Also fetch adoption signals (imported-by + Scorecard) — see below. |
 
 ## Output schema
 
@@ -74,6 +75,9 @@ compressed variant, which defeats that.
 | `issue_resolution` | float  | `closed / (open + closed)` issues; `1.0` if none.      |
 | `pr_merge_rate`    | float  | `merged / (merged + closed-unmerged)` PRs; `1.0` if none. |
 | `vitality_score`   | float  | 0–100 blended health score (see below).                |
+| `adoption_ok`      | bool   | `true` when the `-enrich` pass populated the fields below. |
+| `scorecard_score`  | float  | OpenSSF Scorecard overall, 0–10; `-1` if none.         |
+| `scorecard_maintained` | float | Scorecard "Maintained" check, 0–10; `-1` if none.    |
 
 Non-GitHub projects (GitLab links) and repositories GitHub returns as `null`
 (renamed, deleted, or private) keep `metrics_ok: false` with zero-valued
@@ -116,6 +120,31 @@ is not formally archived still earns its popularity/maintenance weight, so it
 floors around the mid-range rather than near 0. A future deps.dev / OpenSSF
 Scorecard pass (real adoption + a "maintained" signal) would address this.
 
+## Adoption enrichment (`-enrich`)
+
+The default run uses only GitHub. Passing `-enrich` layers in an
+**OpenSSF Scorecard** read per project from the [deps.dev](https://deps.dev)
+project API (`scorecard_score`, `scorecard_maintained`) — a rigorous,
+independent signal for whether a project is maintained and follows security
+best practices. It is fetched concurrently and best-effort: a lookup failure
+leaves a record's adoption fields unset rather than failing the run.
+
+Scorecard values are `-1` when deps.dev has **no** Scorecard for the project,
+kept distinct from a genuine score of `0`. Coverage is complete for the list
+(every project resolves to a deps.dev project), though most small libraries
+simply have no computed Scorecard.
+
+### Planned: module-level import counts
+
+Real adoption — how many packages import a module — is the signal that best
+answers "should I reuse this?". It is deliberately **not** scraped from
+pkg.go.dev: that page reports "Imported By" per import path, so multi-package
+modules (e.g. `stretchr/testify`, used as `testify/assert`) undercount at the
+root, and concurrent scraping at list scale is rate-limited. The accurate,
+scalable source is the deps.dev **BigQuery public dataset**, which exposes
+module-level dependents directly — a planned follow-up that will add an
+`imported_by` field.
+
 ## Design
 
 `gather` reuses [`pkg/catalog`](../../pkg/catalog) — the same goquery + markdown
@@ -125,6 +154,8 @@ link/category extraction. On top of that it adds:
 - [`github.go`](../../pkg/gather/github.go) — batched GitHub GraphQL fetching
   (aliased `r0..rN` per request).
 - [`vitality.go`](../../pkg/gather/vitality.go) — the scoring above.
+- [`depsdev.go`](../../pkg/gather/depsdev.go) — the opt-in adoption enrichment
+  (deps.dev OpenSSF Scorecard), fetched concurrently.
 - [`writer.go`](../../pkg/gather/writer.go) — assembly, deterministic sort, and
   the JSONL writer.
 

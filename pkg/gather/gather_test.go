@@ -47,7 +47,7 @@ func TestAssembleMergesMetrics(t *testing.T) {
 		},
 	}
 
-	out := Assemble(projects, metrics, time.Now())
+	out := Assemble(projects, metrics, nil, time.Now())
 
 	if len(out) != 2 {
 		t.Fatalf("expected 2 records, got %d", len(out))
@@ -68,6 +68,38 @@ func TestAssembleMergesMetrics(t *testing.T) {
 	gl := out[1]
 	if gl.MetricsOK {
 		t.Errorf("gitlab project should have no metrics, got %+v", gl)
+	}
+}
+
+func TestParseScorecard(t *testing.T) {
+	body := []byte(`{"scorecard":{"overallScore":5.9,"checks":[{"name":"Code-Review","score":8},{"name":"Maintained","score":10}]}}`)
+	overall, maintained := parseScorecard(body)
+	if overall != 5.9 || maintained != 10 {
+		t.Errorf("parseScorecard = (%v,%v), want (5.9,10)", overall, maintained)
+	}
+
+	// No checks at all means no scorecard was computed -> both -1, so an
+	// unscored project stays distinguishable from a genuine score of 0.
+	o2, m2 := parseScorecard([]byte(`{"scorecard":{"overallScore":0,"checks":[]}}`))
+	if o2 != -1 || m2 != -1 {
+		t.Errorf("empty scorecard should yield (-1,-1), got (%v,%v)", o2, m2)
+	}
+
+	// Checks present but no Maintained among them -> maintained -1, overall kept.
+	o3, m3 := parseScorecard([]byte(`{"scorecard":{"overallScore":4.0,"checks":[{"name":"License","score":9}]}}`))
+	if o3 != 4.0 || m3 != -1 {
+		t.Errorf("missing Maintained should yield (4.0,-1), got (%v,%v)", o3, m3)
+	}
+}
+
+func TestModuleForProject(t *testing.T) {
+	gh := &catalog.Project{Host: "github", Owner: "gin-gonic", Repo: "gin"}
+	if m, ok := moduleForProject(gh); !ok || m != "github.com/gin-gonic/gin" {
+		t.Errorf("moduleForProject = (%q,%v), want github.com/gin-gonic/gin,true", m, ok)
+	}
+	gl := &catalog.Project{Host: "gitlab", Owner: "x", Repo: "y"}
+	if _, ok := moduleForProject(gl); ok {
+		t.Errorf("gitlab project should not yield a module path")
 	}
 }
 

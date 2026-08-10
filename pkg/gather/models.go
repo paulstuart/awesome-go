@@ -43,6 +43,13 @@ type EnrichedProject struct {
 	IssueResolution float64 `json:"issue_resolution"` // closed / (open+closed)
 	PRMergeRate     float64 `json:"pr_merge_rate"`    // merged / (merged+closed-unmerged)
 	VitalityScore   float64 `json:"vitality_score"`   // 0-100 blended health
+
+	// Adoption signals — populated only by the opt-in deps.dev enrichment pass
+	// (see AdoptionOK). Scorecard values are -1 when the project has no OpenSSF
+	// Scorecard. Module-level import counts are a planned BigQuery addition.
+	AdoptionOK          bool    `json:"adoption_ok"`
+	ScorecardScore      float64 `json:"scorecard_score"`
+	ScorecardMaintained float64 `json:"scorecard_maintained"`
 }
 
 // GraphQLRequest is the POST body sent to the GitHub GraphQL endpoint.

@@ -13,8 +13,10 @@ import (
 
 // Assemble merges parsed catalog projects with fetched GitHub metrics into the
 // final EnrichedProject slice, computing each vitality score as of now. The
-// result is sorted by URL for deterministic, merge-friendly output.
-func Assemble(projects []*catalog.Project, metrics map[string]RepositoryData, now time.Time) []EnrichedProject {
+// optional adoption map (keyed by lowercased "owner/repo") layers in deps.dev /
+// pkg.go.dev signals; pass nil to skip them. The result is sorted by URL for
+// deterministic, merge-friendly output.
+func Assemble(projects []*catalog.Project, metrics map[string]RepositoryData, adoption map[string]Adoption, now time.Time) []EnrichedProject {
 	out := make([]EnrichedProject, 0, len(projects))
 
 	for _, p := range projects {
@@ -51,6 +53,12 @@ func Assemble(projects []*catalog.Project, metrics map[string]RepositoryData, no
 			ep.IssueResolution = round3(IssueResolution(data))
 			ep.PRMergeRate = round3(PRMergeRate(data))
 			ep.VitalityScore = Vitality(data, now)
+		}
+
+		if a, ok := adoption[repoKey(p.Owner, p.Repo)]; ok {
+			ep.AdoptionOK = true
+			ep.ScorecardScore = a.ScorecardScore
+			ep.ScorecardMaintained = a.ScorecardMaintained
 		}
 
 		out = append(out, ep)

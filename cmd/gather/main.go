@@ -30,14 +30,15 @@ func main() {
 	outPath := flag.String("out", "projects.jsonl", "path to write the JSONL dataset")
 	batchSize := flag.Int("batch", gather.DefaultBatchSize, "repositories per GraphQL request")
 	dryRun := flag.Bool("dry-run", false, "parse and report only; skip all network calls")
+	enrich := flag.Bool("enrich", false, "also fetch OpenSSF Scorecard adoption signals from deps.dev")
 	flag.Parse()
 
-	if err := run(*readmePath, *outPath, *batchSize, *dryRun); err != nil {
+	if err := run(*readmePath, *outPath, *batchSize, *dryRun, *enrich); err != nil {
 		log.Fatalf("gather: %v", err)
 	}
 }
 
-func run(readmePath, outPath string, batchSize int, dryRun bool) error {
+func run(readmePath, outPath string, batchSize int, dryRun, enrich bool) error {
 	_, projects, err := catalog.LoadFromReadme(readmePath)
 	if err != nil {
 		return fmt.Errorf("load catalog: %w", err)
@@ -47,6 +48,7 @@ func run(readmePath, outPath string, batchSize int, dryRun bool) error {
 	log.Printf("parsed %d projects (%d github, %d other) from %s", len(projects), gh, other, readmePath)
 
 	var metrics map[string]gather.RepositoryData
+	var adoption map[string]gather.Adoption
 	if dryRun {
 		log.Printf("dry-run: skipping GitHub fetch")
 		metrics = map[string]gather.RepositoryData{}
@@ -64,9 +66,19 @@ func run(readmePath, outPath string, batchSize int, dryRun bool) error {
 			return fmt.Errorf("fetch metrics: %w", err)
 		}
 		log.Printf("fetched metrics for %d repositories", len(metrics))
+
+		if enrich {
+			ectx, ecancel := context.WithTimeout(context.Background(), 30*time.Minute)
+			defer ecancel()
+
+			log.Printf("enriching with OpenSSF Scorecard from deps.dev ...")
+			var errs []error
+			adoption, errs = gather.NewEnricher().EnrichAll(ectx, projects)
+			log.Printf("enriched %d repositories (%d lookups failed)", len(adoption), len(errs))
+		}
 	}
 
-	enriched := gather.Assemble(projects, metrics, time.Now().UTC())
+	enriched := gather.Assemble(projects, metrics, adoption, time.Now().UTC())
 	if err := gather.WriteJSONL(outPath, enriched); err != nil {
 		return fmt.Errorf("write dataset: %w", err)
 	}
