@@ -75,9 +75,10 @@ compressed variant, which defeats that.
 | `issue_resolution` | float  | `closed / (open + closed)` issues; `1.0` if none.      |
 | `pr_merge_rate`    | float  | `merged / (merged + closed-unmerged)` PRs; `1.0` if none. |
 | `vitality_score`   | float  | 0–100 blended health score (see below).                |
-| `adoption_ok`      | bool   | `true` when the `-enrich` pass populated the fields below. |
+| `adoption_ok`      | bool   | `true` when the `-enrich` pass populated the Scorecard fields. |
 | `scorecard_score`  | float  | OpenSSF Scorecard overall, 0–10; `-1` if none.         |
 | `scorecard_maintained` | float | Scorecard "Maintained" check, 0–10; `-1` if none.    |
+| `imported_by`      | int    | Distinct modules depending on this one (deps.dev, via `-imports`); `-1` if not computed. |
 
 Non-GitHub projects (GitLab links) and repositories GitHub returns as `null`
 (renamed, deleted, or private) keep `metrics_ok: false` with zero-valued
@@ -134,16 +135,36 @@ kept distinct from a genuine score of `0`. Coverage is complete for the list
 (every project resolves to a deps.dev project), though most small libraries
 simply have no computed Scorecard.
 
-### Planned: module-level import counts
+## Import counts (`-imports`)
 
-Real adoption — how many packages import a module — is the signal that best
+`imported_by` — how many modules depend on a module — is the signal that best
 answers "should I reuse this?". It is deliberately **not** scraped from
 pkg.go.dev: that page reports "Imported By" per import path, so multi-package
 modules (e.g. `stretchr/testify`, used as `testify/assert`) undercount at the
-root, and concurrent scraping at list scale is rate-limited. The accurate,
-scalable source is the deps.dev **BigQuery public dataset**, which exposes
-module-level dependents directly — a planned follow-up that will add an
-`imported_by` field.
+root, and concurrent scraping at list scale is rate-limited.
+
+Instead the count comes from the deps.dev **BigQuery public dataset**, where Go
+dependencies are module-level. Because computing it needs a GCP billing project,
+`gather` does not call BigQuery itself — you run the query once, save its output,
+and pass the file:
+
+```sh
+# 1. auth + pick a billing project
+gcloud auth login
+gcloud config set project YOUR_BILLING_PROJECT
+
+# 2. check cost (Dependencies is a large table) then run — see the query header
+bq query --use_legacy_sql=false --dry_run < cmd/gather/imports.sql
+bq query --use_legacy_sql=false --format=csv --max_rows=10000000 \
+  < cmd/gather/imports.sql > imports.csv
+
+# 3. fold it into the dataset
+GITHUB_TOKEN=$(gh auth token) go run ./cmd/gather -enrich -imports imports.csv
+```
+
+The query and its schema/cost caveats live in
+[`imports.sql`](imports.sql). Without `-imports`, `imported_by` is `-1`
+(not computed), kept distinct from a genuine `0`.
 
 ## Design
 
@@ -156,6 +177,8 @@ link/category extraction. On top of that it adds:
 - [`vitality.go`](../../pkg/gather/vitality.go) — the scoring above.
 - [`depsdev.go`](../../pkg/gather/depsdev.go) — the opt-in adoption enrichment
   (deps.dev OpenSSF Scorecard), fetched concurrently.
+- [`imports.go`](../../pkg/gather/imports.go) — loads precomputed deps.dev
+  import counts (see [`imports.sql`](imports.sql)) for the `-imports` flag.
 - [`writer.go`](../../pkg/gather/writer.go) — assembly, deterministic sort, and
   the JSONL writer.
 

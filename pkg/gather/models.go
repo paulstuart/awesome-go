@@ -46,10 +46,15 @@ type EnrichedProject struct {
 
 	// Adoption signals — populated only by the opt-in deps.dev enrichment pass
 	// (see AdoptionOK). Scorecard values are -1 when the project has no OpenSSF
-	// Scorecard. Module-level import counts are a planned BigQuery addition.
+	// Scorecard.
 	AdoptionOK          bool    `json:"adoption_ok"`
 	ScorecardScore      float64 `json:"scorecard_score"`
 	ScorecardMaintained float64 `json:"scorecard_maintained"`
+
+	// ImportedBy is the count of distinct modules depending on this one, from
+	// the deps.dev BigQuery dataset (loaded via -imports). -1 means "not
+	// computed" (no imports file supplied), distinct from a genuine 0.
+	ImportedBy int `json:"imported_by"`
 }
 
 // GraphQLRequest is the POST body sent to the GitHub GraphQL endpoint.

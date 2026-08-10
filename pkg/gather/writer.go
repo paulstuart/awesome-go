@@ -13,10 +13,11 @@ import (
 
 // Assemble merges parsed catalog projects with fetched GitHub metrics into the
 // final EnrichedProject slice, computing each vitality score as of now. The
-// optional adoption map (keyed by lowercased "owner/repo") layers in deps.dev /
-// pkg.go.dev signals; pass nil to skip them. The result is sorted by URL for
-// deterministic, merge-friendly output.
-func Assemble(projects []*catalog.Project, metrics map[string]RepositoryData, adoption map[string]Adoption, now time.Time) []EnrichedProject {
+// optional adoption map (keyed by lowercased "owner/repo") layers in deps.dev
+// Scorecard signals, and the optional imports map (keyed by module path) layers
+// in deps.dev import counts; pass nil to skip either. The result is sorted by
+// URL for deterministic, merge-friendly output.
+func Assemble(projects []*catalog.Project, metrics map[string]RepositoryData, adoption map[string]Adoption, imports ImportCounts, now time.Time) []EnrichedProject {
 	out := make([]EnrichedProject, 0, len(projects))
 
 	for _, p := range projects {
@@ -29,6 +30,7 @@ func Assemble(projects []*catalog.Project, metrics map[string]RepositoryData, ad
 			Host:         p.Host,
 			Owner:        p.Owner,
 			Repo:         p.Repo,
+			ImportedBy:   -1, // -1 = not computed unless an imports file is loaded
 		}
 
 		if data, ok := metrics[repoKey(p.Owner, p.Repo)]; ok {
@@ -59,6 +61,15 @@ func Assemble(projects []*catalog.Project, metrics map[string]RepositoryData, ad
 			ep.AdoptionOK = true
 			ep.ScorecardScore = a.ScorecardScore
 			ep.ScorecardMaintained = a.ScorecardMaintained
+		}
+
+		if imports != nil {
+			// A supplied imports file means the field is computed: default 0
+			// (no dependents found), overridden by the module's actual count.
+			ep.ImportedBy = 0
+			if module, ok := moduleForProject(p); ok {
+				ep.ImportedBy = imports[module]
+			}
 		}
 
 		out = append(out, ep)

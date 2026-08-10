@@ -1,6 +1,7 @@
 package gather
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -47,7 +48,7 @@ func TestAssembleMergesMetrics(t *testing.T) {
 		},
 	}
 
-	out := Assemble(projects, metrics, nil, time.Now())
+	out := Assemble(projects, metrics, nil, nil, time.Now())
 
 	if len(out) != 2 {
 		t.Fatalf("expected 2 records, got %d", len(out))
@@ -89,6 +90,66 @@ func TestParseScorecard(t *testing.T) {
 	o3, m3 := parseScorecard([]byte(`{"scorecard":{"overallScore":4.0,"checks":[{"name":"License","score":9}]}}`))
 	if o3 != 4.0 || m3 != -1 {
 		t.Errorf("missing Maintained should yield (4.0,-1), got (%v,%v)", o3, m3)
+	}
+}
+
+func TestLoadImportCounts(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/imports.csv"
+	content := "module,imported_by\n" + // header, skipped
+		"github.com/gin-gonic/gin,183243\n" +
+		"\n" + // blank, skipped
+		"\"github.com/spf13/cobra\",\"195884\"\n" + // quoted
+		"github.com/stretchr/testify\t90000\n" // TSV row
+	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	counts, err := LoadImportCounts(path)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	want := map[string]int{
+		"github.com/gin-gonic/gin":    183243,
+		"github.com/spf13/cobra":      195884,
+		"github.com/stretchr/testify": 90000,
+	}
+	if len(counts) != len(want) {
+		t.Fatalf("got %d modules, want %d: %v", len(counts), len(want), counts)
+	}
+	for m, n := range want {
+		if counts[m] != n {
+			t.Errorf("%s = %d, want %d", m, counts[m], n)
+		}
+	}
+}
+
+func TestAssembleImportedBy(t *testing.T) {
+	projects := []*catalog.Project{
+		{Title: "gin", URL: "https://github.com/gin-gonic/gin", Host: "github", Owner: "gin-gonic", Repo: "gin"},
+		{Title: "gl", URL: "https://gitlab.com/x/y", Host: "gitlab", Owner: "x", Repo: "y"},
+	}
+
+	// Without an imports file, imported_by is -1 (not computed).
+	base := Assemble(projects, nil, nil, nil, time.Now())
+	for _, r := range base {
+		if r.ImportedBy != -1 {
+			t.Errorf("%s: imported_by = %d, want -1 (not computed)", r.URL, r.ImportedBy)
+		}
+	}
+
+	// With an imports file: known module gets its count, others 0, non-GitHub 0.
+	imports := ImportCounts{"github.com/gin-gonic/gin": 183243}
+	got := Assemble(projects, nil, nil, imports, time.Now())
+	byURL := map[string]int{}
+	for _, r := range got {
+		byURL[r.URL] = r.ImportedBy
+	}
+	if byURL["https://github.com/gin-gonic/gin"] != 183243 {
+		t.Errorf("gin imported_by = %d, want 183243", byURL["https://github.com/gin-gonic/gin"])
+	}
+	if byURL["https://gitlab.com/x/y"] != 0 {
+		t.Errorf("gitlab imported_by = %d, want 0 (computed, no module)", byURL["https://gitlab.com/x/y"])
 	}
 }
 

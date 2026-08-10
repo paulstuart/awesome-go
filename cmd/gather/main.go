@@ -31,14 +31,15 @@ func main() {
 	batchSize := flag.Int("batch", gather.DefaultBatchSize, "repositories per GraphQL request")
 	dryRun := flag.Bool("dry-run", false, "parse and report only; skip all network calls")
 	enrich := flag.Bool("enrich", false, "also fetch OpenSSF Scorecard adoption signals from deps.dev")
+	importsPath := flag.String("imports", "", "path to a deps.dev import-counts file (module,count) to add imported_by; see cmd/gather/imports.sql")
 	flag.Parse()
 
-	if err := run(*readmePath, *outPath, *batchSize, *dryRun, *enrich); err != nil {
+	if err := run(*readmePath, *outPath, *batchSize, *dryRun, *enrich, *importsPath); err != nil {
 		log.Fatalf("gather: %v", err)
 	}
 }
 
-func run(readmePath, outPath string, batchSize int, dryRun, enrich bool) error {
+func run(readmePath, outPath string, batchSize int, dryRun, enrich bool, importsPath string) error {
 	_, projects, err := catalog.LoadFromReadme(readmePath)
 	if err != nil {
 		return fmt.Errorf("load catalog: %w", err)
@@ -46,6 +47,15 @@ func run(readmePath, outPath string, batchSize int, dryRun, enrich bool) error {
 
 	gh, other := countHosts(projects)
 	log.Printf("parsed %d projects (%d github, %d other) from %s", len(projects), gh, other, readmePath)
+
+	var imports gather.ImportCounts
+	if importsPath != "" {
+		imports, err = gather.LoadImportCounts(importsPath)
+		if err != nil {
+			return fmt.Errorf("load imports: %w", err)
+		}
+		log.Printf("loaded import counts for %d modules from %s", len(imports), importsPath)
+	}
 
 	var metrics map[string]gather.RepositoryData
 	var adoption map[string]gather.Adoption
@@ -78,7 +88,7 @@ func run(readmePath, outPath string, batchSize int, dryRun, enrich bool) error {
 		}
 	}
 
-	enriched := gather.Assemble(projects, metrics, adoption, time.Now().UTC())
+	enriched := gather.Assemble(projects, metrics, adoption, imports, time.Now().UTC())
 	if err := gather.WriteJSONL(outPath, enriched); err != nil {
 		return fmt.Errorf("write dataset: %w", err)
 	}
