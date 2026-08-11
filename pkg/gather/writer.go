@@ -22,19 +22,23 @@ func Assemble(projects []*catalog.Project, metrics map[string]RepositoryData, ad
 
 	for _, p := range projects {
 		ep := EnrichedProject{
-			Name:           p.Title,
-			URL:            p.URL,
-			Description:    cleanDescription(p.Title, p.Description),
-			Category:       p.CategoryTitle,
-			CategorySlug:   p.CategorySlug,
-			Host:           p.Host,
-			Owner:          p.Owner,
-			Repo:           p.Repo,
-			ImportedBy:     -1, // -1 = not computed (no enrichment / imports)
-			DependentRepos: -1,
+			Name:         p.Title,
+			URL:          p.URL,
+			Description:  cleanDescription(p.Title, p.Description),
+			Category:     p.CategoryTitle,
+			CategorySlug: p.CategorySlug,
+			Host:         p.Host,
+			Owner:        p.Owner,
+			Repo:         p.Repo,
+			// -1 = not computed; overridden by enrichment/imports when present.
+			ScorecardScore:      -1,
+			ScorecardMaintained: -1,
+			ImportedBy:          -1,
+			DependentRepos:      -1,
 		}
 
-		if data, ok := metrics[repoKey(p.Owner, p.Repo)]; ok {
+		data, haveMetrics := metrics[repoKey(p.Owner, p.Repo)]
+		if haveMetrics {
 			ep.MetricsOK = true
 			ep.Stars = data.StargazerCount
 			ep.Forks = data.ForkCount
@@ -55,7 +59,6 @@ func Assemble(projects []*catalog.Project, metrics map[string]RepositoryData, ad
 			}
 			ep.IssueResolution = round3(IssueResolution(data))
 			ep.PRMergeRate = round3(PRMergeRate(data))
-			ep.VitalityScore = Vitality(data, now)
 		}
 
 		if a, ok := adoption[repoKey(p.Owner, p.Repo)]; ok {
@@ -72,6 +75,11 @@ func Assemble(projects []*catalog.Project, metrics map[string]RepositoryData, ad
 			if module, ok := moduleForProject(p); ok {
 				ep.ImportedBy = imports[module]
 			}
+		}
+
+		// Score last, so it can fold in the adoption signals resolved above.
+		if haveMetrics {
+			ep.VitalityScore = Vitality(data, ep.ImportedBy, now)
 		}
 
 		out = append(out, ep)

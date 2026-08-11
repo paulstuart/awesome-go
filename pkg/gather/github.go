@@ -48,9 +48,15 @@ func NewFetcher(token string) *Fetcher {
 // returning a map keyed by lowercased "owner/repo". Non-GitHub projects are
 // ignored (their metrics stay unavailable). Repos that GitHub returns as null
 // (renamed/deleted/private) are simply absent from the result map.
-func (f *Fetcher) FetchAll(ctx context.Context, projects []*catalog.Project) (map[string]RepositoryData, error) {
+//
+// A batch that keeps failing after retries (e.g. one repo whose GraphQL query
+// is too expensive and 502s server-side) is split and retried down to single
+// repos, so only the genuinely failing repo is skipped rather than its 49
+// batch-mates. Such skips are returned as a non-fatal error slice — the run
+// completes with partial data. Context cancellation stops the whole operation.
+func (f *Fetcher) FetchAll(ctx context.Context, projects []*catalog.Project) (map[string]RepositoryData, []error) {
 	if f.Token == "" {
-		return nil, fmt.Errorf("gather: a GitHub token is required (set GITHUB_TOKEN); GraphQL rejects unauthenticated requests")
+		return nil, []error{fmt.Errorf("gather: a GitHub token is required (set GITHUB_TOKEN); GraphQL rejects unauthenticated requests")}
 	}
 
 	// Collect unique GitHub repos, preserving order for deterministic batching.
@@ -77,23 +83,54 @@ func (f *Fetcher) FetchAll(ctx context.Context, projects []*catalog.Project) (ma
 	// Window for the commit-activity signal (commits in the last 90 days).
 	since := time.Now().AddDate(0, 0, -90).UTC().Format(time.RFC3339)
 
+	var errs []error
 	for start := 0; start < len(batch); start += size {
-		end := min(start+size, len(batch))
-		chunk := batch[start:end]
-
-		data, err := f.fetchChunk(ctx, chunk, since)
-		if err != nil {
-			return results, fmt.Errorf("fetch batch %d-%d: %w", start, end, err)
+		if ctx.Err() != nil {
+			errs = append(errs, ctx.Err())
+			break
 		}
+		end := min(start+size, len(batch))
+		data, batchErrs := f.fetchChunkOrSplit(ctx, batch[start:end], since)
 		maps.Copy(results, data)
+		errs = append(errs, batchErrs...)
 	}
 
-	return results, nil
+	return results, errs
 }
 
 // maxRetries is the number of extra attempts for a batch on a transient error
 // (network failure or a 429/5xx from GitHub) before giving up.
 const maxRetries = 4
+
+// fetchChunkOrSplit fetches a chunk, and on failure bisects it and recurses so
+// a single offending repo (e.g. one whose GraphQL query is too expensive and
+// 502s) is isolated and skipped rather than failing its whole batch. Returns
+// the fetched data plus a non-fatal error per skipped repo. It stops splitting
+// on context cancellation, surfacing that error so the caller can abort.
+func (f *Fetcher) fetchChunkOrSplit(ctx context.Context, chunk []*catalog.Project, since string) (map[string]RepositoryData, []error) {
+	data, err := f.fetchChunk(ctx, chunk, since)
+	if err == nil {
+		return data, nil
+	}
+	if ctx.Err() != nil {
+		return data, []error{ctx.Err()} // cancelled/timed out — splitting won't help
+	}
+	if len(chunk) <= 1 {
+		who := "batch"
+		if len(chunk) == 1 {
+			who = chunk[0].Owner + "/" + chunk[0].Repo
+		}
+		return nil, []error{fmt.Errorf("skip %s: %w", who, err)}
+	}
+
+	mid := len(chunk) / 2
+	left, lerr := f.fetchChunkOrSplit(ctx, chunk[:mid], since)
+	right, rerr := f.fetchChunkOrSplit(ctx, chunk[mid:], since)
+	out := make(map[string]RepositoryData, len(left)+len(right))
+	maps.Copy(out, left)
+	maps.Copy(out, right)
+	return out, append(lerr, rerr...)
+}
 
 // fetchChunk builds an aliased query for chunk, executes it (with retry on
 // transient errors), and maps the aliases back to "owner/repo" keys.
@@ -105,14 +142,9 @@ func (f *Fetcher) fetchChunk(ctx context.Context, chunk []*catalog.Project, sinc
 		return nil, fmt.Errorf("marshal query: %w", err)
 	}
 
-	raw, err := f.doWithRetry(ctx, body)
+	gqlResp, err := f.doWithRetry(ctx, body)
 	if err != nil {
 		return nil, err
-	}
-
-	var gqlResp GraphQLResponse
-	if err := json.Unmarshal(raw, &gqlResp); err != nil {
-		return nil, fmt.Errorf("decode response: %w", err)
 	}
 
 	out := make(map[string]RepositoryData, len(chunk))
@@ -129,10 +161,11 @@ func (f *Fetcher) fetchChunk(ctx context.Context, chunk []*catalog.Project, sinc
 	return out, nil
 }
 
-// doWithRetry POSTs body to the GraphQL endpoint, retrying on transient errors
-// (network failures and 429/5xx responses) with exponential backoff. It returns
-// the raw 200 response body, or the last error after exhausting retries.
-func (f *Fetcher) doWithRetry(ctx context.Context, body []byte) ([]byte, error) {
+// doWithRetry POSTs body to the GraphQL endpoint and returns the decoded
+// response, retrying with exponential backoff on transient failures: network
+// errors, 429/5xx responses, and truncated/malformed bodies on a 200 (a dropped
+// connection can yield a short body that fails to decode).
+func (f *Fetcher) doWithRetry(ctx context.Context, body []byte) (*GraphQLResponse, error) {
 	var lastErr error
 	for attempt := 0; attempt <= maxRetries; attempt++ {
 		if attempt > 0 {
@@ -162,17 +195,23 @@ func (f *Fetcher) doWithRetry(ctx context.Context, body []byte) ([]byte, error) 
 		resp.Body.Close()
 		if readErr != nil {
 			lastErr = fmt.Errorf("read response: %w", readErr)
+			continue // truncated read — retry
+		}
+
+		if resp.StatusCode != http.StatusOK {
+			lastErr = fmt.Errorf("github returned %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+			if !isTransientStatus(resp.StatusCode) {
+				return nil, lastErr // permanent (e.g. 401/403) — do not retry
+			}
 			continue
 		}
 
-		if resp.StatusCode == http.StatusOK {
-			return raw, nil
+		var gqlResp GraphQLResponse
+		if err := json.Unmarshal(raw, &gqlResp); err != nil {
+			lastErr = fmt.Errorf("decode response (len %d): %w", len(raw), err)
+			continue // truncated/malformed 200 body — retry
 		}
-
-		lastErr = fmt.Errorf("github returned %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
-		if !isTransientStatus(resp.StatusCode) {
-			return nil, lastErr // permanent (e.g. 401/403) — do not retry
-		}
+		return &gqlResp, nil
 	}
 	return nil, fmt.Errorf("giving up after %d retries: %w", maxRetries, lastErr)
 }

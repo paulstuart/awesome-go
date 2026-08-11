@@ -5,9 +5,7 @@ import (
 	"time"
 )
 
-// Vitality weights (sum to 100). A project's score blends how actively it is
-// worked on, how widely it is adopted, its growth momentum, and how well its
-// issue/PR backlog is kept.
+// Vitality weights (the base four sum to 100 for a GitHub-only score).
 const (
 	weightActivity    = 40.0 // recent commit activity + push recency
 	weightPopularity  = 25.0 // stargazer count, log-scaled
@@ -22,11 +20,19 @@ const (
 	popularityCeil = 50000.0
 	// momentumCeil is the stars/year at which momentum saturates to 1.
 	momentumCeil = 5000.0
+
+	// adoptionBonusMax is the most that real-world adoption can add on top of
+	// the base score, and adoptionCeil is the imported_by count at which that
+	// bonus saturates. Adoption only ever lifts a score (capped at 100), never
+	// lowers it, so widely-used libraries rise without deflating everything else.
+	adoptionBonusMax = 18.0
+	adoptionCeil     = 50000.0
 )
 
-// Vitality computes a 0–100 health score for a repository as of now.
+// Vitality computes a 0–100 "worth depending on" score for a repository as of
+// now, optionally lifted by real-world adoption.
 //
-// Components (each normalized to [0,1], then weighted):
+// Base components (each normalized to [0,1], then weighted to sum to 100):
 //
 //	activity     max of (commits in the last ~90 days, log-scaled) and
 //	             (push recency), so a burst of recent work or steady pushes
@@ -37,9 +43,15 @@ const (
 //	maintenance  blend of issue-resolution ratio, PR merge rate, and an
 //	             open-issue backlog penalty relative to adoption.
 //
+// importedBy (from -enrich; pass -1 or a value <= 0 to skip) adds a log-scaled
+// bonus of up to adoptionBonusMax on top, capped at 100. A widely-depended-on
+// library is worth reusing even when quiet — which the GitHub-only score
+// under-credits — so adoption lifts it without penalizing projects (apps,
+// tools) that legitimately have few importers.
+//
 // Repositories that are archived, disabled, or empty score 0 — by definition
 // no longer vital.
-func Vitality(r RepositoryData, now time.Time) float64 {
+func Vitality(r RepositoryData, importedBy int, now time.Time) float64 {
 	if r.IsArchived || r.IsDisabled || r.IsEmpty {
 		return 0
 	}
@@ -52,9 +64,22 @@ func Vitality(r RepositoryData, now time.Time) float64 {
 	score := activity*weightActivity +
 		popularity*weightPopularity +
 		momentum*weightMomentum +
-		maintenance*weightMaintenance
+		maintenance*weightMaintenance +
+		adoptionBonus(importedBy)
 
+	if score > 100 {
+		score = 100
+	}
 	return math.Round(score*10) / 10 // one decimal place
+}
+
+// adoptionBonus maps imported_by (dependent packages) to an additive [0,
+// adoptionBonusMax] lift on a log scale.
+func adoptionBonus(importedBy int) float64 {
+	if importedBy <= 0 {
+		return 0
+	}
+	return adoptionBonusMax * clamp01(math.Log10(float64(importedBy)+1)/math.Log10(adoptionCeil))
 }
 
 // activityScore rewards recent commit throughput, falling back to push recency.

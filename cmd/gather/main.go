@@ -67,15 +67,26 @@ func run(readmePath, outPath string, batchSize int, dryRun, enrich bool, imports
 		fetcher := gather.NewFetcher(token)
 		fetcher.BatchSize = batchSize
 
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		// Generous budget: the fetch is ~8 min, and transient-error backoffs can
+		// add several more, so keep headroom rather than aborting a slow run.
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
 		defer cancel()
 
 		log.Printf("fetching GitHub metrics in batches of %d ...", batchSize)
-		metrics, err = fetcher.FetchAll(ctx, projects)
-		if err != nil {
-			return fmt.Errorf("fetch metrics: %w", err)
+		var fetchErrs []error
+		metrics, fetchErrs = fetcher.FetchAll(ctx, projects)
+		// Abort (don't write a truncated dataset) if the run was cancelled or
+		// nothing came back; otherwise tolerate a few skipped repos.
+		if ctx.Err() != nil {
+			return fmt.Errorf("fetch metrics aborted: %w", ctx.Err())
 		}
-		log.Printf("fetched metrics for %d repositories", len(metrics))
+		if len(metrics) == 0 {
+			return fmt.Errorf("fetch metrics: no repositories fetched (%d errors, first: %v)", len(fetchErrs), firstErr(fetchErrs))
+		}
+		log.Printf("fetched metrics for %d repositories (%d skipped)", len(metrics), len(fetchErrs))
+		for _, e := range fetchErrs {
+			log.Printf("  fetch skip: %v", e)
+		}
 
 		if enrich {
 			ectx, ecancel := context.WithTimeout(context.Background(), 30*time.Minute)
@@ -95,6 +106,13 @@ func run(readmePath, outPath string, batchSize int, dryRun, enrich bool, imports
 
 	log.Printf("wrote %d records to %s", len(enriched), outPath)
 	return nil
+}
+
+func firstErr(errs []error) error {
+	if len(errs) == 0 {
+		return nil
+	}
+	return errs[0]
 }
 
 func countHosts(projects []*catalog.Project) (github, other int) {

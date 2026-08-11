@@ -98,8 +98,10 @@ grep -i queue projects.jsonl | jq '{name, category, stars, url}'
 
 ## Vitality score
 
-A transparent 0–100 blend of four signals (weights sum to 100). Repositories
-that are archived, disabled, or empty always score 0.
+A transparent 0–100 "worth depending on" score. Repositories that are archived,
+disabled, or empty always score 0.
+
+The four base components (weights sum to 100 for a GitHub-only run):
 
 | Component   | Weight | Definition                                                                 |
 | ----------- | ------ | -------------------------------------------------------------------------- |
@@ -108,20 +110,28 @@ that are archived, disabled, or empty always score 0.
 | Momentum    | 10     | `log10(stars / year since creation)`, so young fast-growers aren't buried under old giants; ~5k stars/year saturates. |
 | Maintenance | 25     | Blend of issue-resolution ratio (0.4), PR merge rate (0.3), and an open-issue backlog penalty (0.3). |
 
-Two deliberate choices: **activity** takes the *max* of commit throughput and
-push recency, so a burst of recent work or steady pushes both count, and commit
+When `-enrich` adoption data is present, `imported_by` adds a bonus **on top**
+of the base score: up to **+18**, `log10(imported_by)` normalized so ~50k
+dependents saturate, capped at 100. Adoption only ever *lifts* — a
+widely-depended-on library is worth reusing even when quiet (which the
+GitHub-only score under-credits), while apps and tools that legitimately have
+few importers keep their base score unchanged. With no adoption data (or `0`),
+the score is exactly the GitHub-only four-component blend, so non-enriched runs
+still produce a sensible 0–100.
+
+(An earlier revision made adoption a redistributive fifth weight and added a
+Scorecard-"Maintained" damper; both were dropped — the reweight deflated the
+majority of projects, and the damper penalized stable, quiet libraries on a
+noisy 90-day-activity signal.)
+
+Deliberate choices: **activity** takes the *max* of commit throughput and push
+recency, so a burst of recent work or steady pushes both count, and commit
 volume resists single-commit gaming that `pushed_at` alone is prone to. Each
 **maintenance** sub-signal defaults to `1.0` when there is nothing to judge
 (e.g. a small library with no issues), and the backlog term divides open issues
 by `stars + 50` so popular projects aren't penalized for attracting more
 reports. The formula lives in [`vitality.go`](../../pkg/gather/vitality.go) and
 is unit-tested.
-
-A known limitation: a large, previously-popular project that has gone quiet but
-is not formally archived still earns its popularity/maintenance weight, so it
-floors around the mid-range rather than near 0. The `-enrich` adoption signals
-(Scorecard "Maintained" and dependent counts) are not yet folded into the score;
-a future revision could use them to correct this.
 
 ## Adoption enrichment (`-enrich`)
 
