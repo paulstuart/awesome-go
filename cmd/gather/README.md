@@ -111,13 +111,14 @@ The four base components (weights sum to 100 for a GitHub-only run):
 | Maintenance | 25     | Blend of issue-resolution ratio (0.4), PR merge rate (0.3), and an open-issue backlog penalty (0.3). |
 
 When `-enrich` adoption data is present, `imported_by` adds a bonus **on top**
-of the base score: up to **+18**, `log10(imported_by)` normalized so ~50k
-dependents saturate, capped at 100. Adoption only ever *lifts* — a
-widely-depended-on library is worth reusing even when quiet (which the
-GitHub-only score under-credits), while apps and tools that legitimately have
-few importers keep their base score unchanged. With no adoption data (or `0`),
-the score is exactly the GitHub-only four-component blend, so non-enriched runs
-still produce a sensible 0–100.
+of the base score that fills the remaining headroom toward 100:
+`bonus * (1 - base/100)`, where `bonus` is up to **18** (`log10(imported_by)`
+normalized so ~50k dependents saturate). So a low/mid-scoring but heavily-used
+library gets close to the full lift, while an already-strong project tapers to
+near zero — adoption never pushes past 100, and there is no hard pile-up at the
+ceiling. Adoption only ever *lifts*: apps and tools that legitimately have few
+importers keep their base score, and with no adoption data (or `0`) the score is
+exactly the GitHub-only four-component blend.
 
 (An earlier revision made adoption a redistributive fifth weight and added a
 Scorecard-"Maintained" damper; both were dropped — the reweight deflated the

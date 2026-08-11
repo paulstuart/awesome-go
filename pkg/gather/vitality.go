@@ -44,10 +44,12 @@ const (
 //	             open-issue backlog penalty relative to adoption.
 //
 // importedBy (from -enrich; pass -1 or a value <= 0 to skip) adds a log-scaled
-// bonus of up to adoptionBonusMax on top, capped at 100. A widely-depended-on
-// library is worth reusing even when quiet — which the GitHub-only score
-// under-credits — so adoption lifts it without penalizing projects (apps,
-// tools) that legitimately have few importers.
+// bonus that fills the remaining headroom toward 100: up to adoptionBonusMax for
+// a low-scoring project, tapering to 0 as the base approaches 100. A
+// widely-depended-on library is worth reusing even when quiet — which the
+// GitHub-only score under-credits — so adoption lifts it without penalizing
+// projects (apps, tools) that legitimately have few importers, and without a
+// hard pile-up of already-strong projects at exactly 100.
 //
 // Repositories that are archived, disabled, or empty score 0 — by definition
 // no longer vital.
@@ -61,20 +63,23 @@ func Vitality(r RepositoryData, importedBy int, now time.Time) float64 {
 	momentum := momentumScore(r.StargazerCount, r.CreatedAt, now)
 	maintenance := maintenanceScore(r)
 
-	score := activity*weightActivity +
+	base := activity*weightActivity +
 		popularity*weightPopularity +
 		momentum*weightMomentum +
-		maintenance*weightMaintenance +
-		adoptionBonus(importedBy)
+		maintenance*weightMaintenance
 
-	if score > 100 {
+	// Adoption fills the remaining headroom, so it lifts smoothly and never
+	// pushes a strong project past 100.
+	score := base + adoptionBonus(importedBy)*(1-base/100)
+
+	if score > 100 { // defensive against float drift
 		score = 100
 	}
 	return math.Round(score*10) / 10 // one decimal place
 }
 
-// adoptionBonus maps imported_by (dependent packages) to an additive [0,
-// adoptionBonusMax] lift on a log scale.
+// adoptionBonus maps imported_by (dependent packages) to a log-scaled value in
+// [0, adoptionBonusMax]. The caller scales it by remaining headroom.
 func adoptionBonus(importedBy int) float64 {
 	if importedBy <= 0 {
 		return 0
