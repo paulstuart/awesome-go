@@ -22,15 +22,16 @@ func Assemble(projects []*catalog.Project, metrics map[string]RepositoryData, ad
 
 	for _, p := range projects {
 		ep := EnrichedProject{
-			Name:         p.Title,
-			URL:          p.URL,
-			Description:  cleanDescription(p.Title, p.Description),
-			Category:     p.CategoryTitle,
-			CategorySlug: p.CategorySlug,
-			Host:         p.Host,
-			Owner:        p.Owner,
-			Repo:         p.Repo,
-			ImportedBy:   -1, // -1 = not computed unless an imports file is loaded
+			Name:           p.Title,
+			URL:            p.URL,
+			Description:    cleanDescription(p.Title, p.Description),
+			Category:       p.CategoryTitle,
+			CategorySlug:   p.CategorySlug,
+			Host:           p.Host,
+			Owner:          p.Owner,
+			Repo:           p.Repo,
+			ImportedBy:     -1, // -1 = not computed (no enrichment / imports)
+			DependentRepos: -1,
 		}
 
 		if data, ok := metrics[repoKey(p.Owner, p.Repo)]; ok {
@@ -61,12 +62,13 @@ func Assemble(projects []*catalog.Project, metrics map[string]RepositoryData, ad
 			ep.AdoptionOK = true
 			ep.ScorecardScore = a.ScorecardScore
 			ep.ScorecardMaintained = a.ScorecardMaintained
+			ep.ImportedBy = a.ImportedBy
+			ep.DependentRepos = a.DependentRepos
 		}
 
+		// An explicit -imports file (deps.dev BigQuery) overrides imported_by.
 		if imports != nil {
-			// A supplied imports file means the field is computed: default 0
-			// (no dependents found), overridden by the module's actual count.
-			ep.ImportedBy = 0
+			ep.ImportedBy = 0 // computed: default 0, overridden by the module's count
 			if module, ok := moduleForProject(p); ok {
 				ep.ImportedBy = imports[module]
 			}

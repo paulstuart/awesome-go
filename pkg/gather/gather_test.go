@@ -153,6 +153,22 @@ func TestAssembleImportedBy(t *testing.T) {
 	}
 }
 
+func TestParseDependents(t *testing.T) {
+	imp, reps := parseDependents([]byte(`{"dependent_packages_count":146490,"dependent_repos_count":280136}`))
+	if imp != 146490 || reps != 280136 {
+		t.Errorf("parseDependents = (%d,%d), want (146490,280136)", imp, reps)
+	}
+	// Null/absent counts yield -1 (unavailable), distinct from a genuine 0.
+	imp2, reps2 := parseDependents([]byte(`{"dependent_packages_count":null}`))
+	if imp2 != -1 || reps2 != -1 {
+		t.Errorf("null counts = (%d,%d), want (-1,-1)", imp2, reps2)
+	}
+	imp3, _ := parseDependents([]byte(`{"dependent_packages_count":0,"dependent_repos_count":0}`))
+	if imp3 != 0 {
+		t.Errorf("genuine zero should stay 0, got %d", imp3)
+	}
+}
+
 func TestModuleForProject(t *testing.T) {
 	gh := &catalog.Project{Host: "github", Owner: "gin-gonic", Repo: "gin"}
 	if m, ok := moduleForProject(gh); !ok || m != "github.com/gin-gonic/gin" {

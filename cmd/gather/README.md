@@ -78,7 +78,8 @@ compressed variant, which defeats that.
 | `adoption_ok`      | bool   | `true` when the `-enrich` pass populated the Scorecard fields. |
 | `scorecard_score`  | float  | OpenSSF Scorecard overall, 0–10; `-1` if none.         |
 | `scorecard_maintained` | float | Scorecard "Maintained" check, 0–10; `-1` if none.    |
-| `imported_by`      | int    | Distinct modules depending on this one (deps.dev, via `-imports`); `-1` if not computed. |
+| `imported_by`      | int    | Distinct packages depending on this module (ecosyste.ms via `-enrich`, or deps.dev via `-imports`); `-1` if not computed. |
+| `dependent_repos`  | int    | Distinct repositories depending on this module (ecosyste.ms via `-enrich`); `-1` if not computed. |
 
 Non-GitHub projects (GitLab links) and repositories GitHub returns as `null`
 (renamed, deleted, or private) keep `metrics_ok: false` with zero-valued
@@ -118,53 +119,48 @@ is unit-tested.
 
 A known limitation: a large, previously-popular project that has gone quiet but
 is not formally archived still earns its popularity/maintenance weight, so it
-floors around the mid-range rather than near 0. A future deps.dev / OpenSSF
-Scorecard pass (real adoption + a "maintained" signal) would address this.
+floors around the mid-range rather than near 0. The `-enrich` adoption signals
+(Scorecard "Maintained" and dependent counts) are not yet folded into the score;
+a future revision could use them to correct this.
 
 ## Adoption enrichment (`-enrich`)
 
-The default run uses only GitHub. Passing `-enrich` layers in an
-**OpenSSF Scorecard** read per project from the [deps.dev](https://deps.dev)
-project API (`scorecard_score`, `scorecard_maintained`) — a rigorous,
-independent signal for whether a project is maintained and follows security
-best practices. It is fetched concurrently and best-effort: a lookup failure
-leaves a record's adoption fields unset rather than failing the run.
+The default run uses only GitHub. Passing `-enrich` layers in two free,
+unauthenticated adoption signals, fetched concurrently and best-effort (a lookup
+failure leaves that record's field unset rather than failing the run):
 
-Scorecard values are `-1` when deps.dev has **no** Scorecard for the project,
-kept distinct from a genuine score of `0`. Coverage is complete for the list
-(every project resolves to a deps.dev project), though most small libraries
-simply have no computed Scorecard.
+- **OpenSSF Scorecard** (`scorecard_score`, `scorecard_maintained`) from the
+  [deps.dev](https://deps.dev) project API — a rigorous, independent signal for
+  whether a project is maintained and follows security best practices. Values
+  are `-1` when deps.dev has no Scorecard (kept distinct from a genuine `0`);
+  most small libraries simply have none computed.
+- **Dependent counts** (`imported_by`, `dependent_repos`) from
+  [ecosyste.ms](https://ecosyste.ms) — how many packages / repositories depend
+  on the module. Go dependencies are module-level, so these aggregate correctly
+  across a module's sub-packages, unlike scraping pkg.go.dev's per-import-path
+  "Imported By" (which undercounts e.g. `stretchr/testify`, used as
+  `testify/assert`). ecosyste.ms is donation-funded FOSS infrastructure, so
+  `gather` is a polite client (modest concurrency, identifying User-Agent).
 
-## Import counts (`-imports`)
+## Import counts override (`-imports`)
 
-`imported_by` — how many modules depend on a module — is the signal that best
-answers "should I reuse this?". It is deliberately **not** scraped from
-pkg.go.dev: that page reports "Imported By" per import path, so multi-package
-modules (e.g. `stretchr/testify`, used as `testify/assert`) undercount at the
-root, and concurrent scraping at list scale is rate-limited.
-
-Instead the count comes from the deps.dev **BigQuery public dataset**, where Go
-dependencies are module-level. Because computing it needs a GCP billing project,
-`gather` does not call BigQuery itself — you run the query once, save its output,
-and pass the file:
+`imported_by` comes from ecosyste.ms by default (above). If you would rather
+source it from the deps.dev **BigQuery public dataset** — for instance to apply
+your own definition of a dependent — compute it once and pass the file; it
+overrides the ecosyste.ms value:
 
 ```sh
-# 1. auth + pick a billing project
-gcloud auth login
-gcloud config set project YOUR_BILLING_PROJECT
-
-# 2. check cost (Dependencies is a large table) then run — see the query header
+# needs a GCP billing project; check cost first (Dependencies is a large table)
+gcloud auth login && gcloud config set project YOUR_BILLING_PROJECT
 bq query --use_legacy_sql=false --dry_run < cmd/gather/imports.sql
 bq query --use_legacy_sql=false --format=csv --max_rows=10000000 \
   < cmd/gather/imports.sql > imports.csv
 
-# 3. fold it into the dataset
 GITHUB_TOKEN=$(gh auth token) go run ./cmd/gather -enrich -imports imports.csv
 ```
 
-The query and its schema/cost caveats live in
-[`imports.sql`](imports.sql). Without `-imports`, `imported_by` is `-1`
-(not computed), kept distinct from a genuine `0`.
+The query and its schema/cost caveats live in [`imports.sql`](imports.sql).
+Without either source, `imported_by` is `-1` (not computed), distinct from `0`.
 
 ## Design
 
@@ -175,10 +171,11 @@ link/category extraction. On top of that it adds:
 - [`github.go`](../../pkg/gather/github.go) — batched GitHub GraphQL fetching
   (aliased `r0..rN` per request).
 - [`vitality.go`](../../pkg/gather/vitality.go) — the scoring above.
-- [`depsdev.go`](../../pkg/gather/depsdev.go) — the opt-in adoption enrichment
-  (deps.dev OpenSSF Scorecard), fetched concurrently.
+- [`adoption.go`](../../pkg/gather/adoption.go) — the opt-in adoption enrichment
+  (deps.dev OpenSSF Scorecard + ecosyste.ms dependent counts), fetched
+  concurrently.
 - [`imports.go`](../../pkg/gather/imports.go) — loads precomputed deps.dev
-  import counts (see [`imports.sql`](imports.sql)) for the `-imports` flag.
+  import counts (see [`imports.sql`](imports.sql)) for the `-imports` override.
 - [`writer.go`](../../pkg/gather/writer.go) — assembly, deterministic sort, and
   the JSONL writer.
 

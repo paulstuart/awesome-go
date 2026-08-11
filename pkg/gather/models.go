@@ -51,10 +51,13 @@ type EnrichedProject struct {
 	ScorecardScore      float64 `json:"scorecard_score"`
 	ScorecardMaintained float64 `json:"scorecard_maintained"`
 
-	// ImportedBy is the count of distinct modules depending on this one, from
-	// the deps.dev BigQuery dataset (loaded via -imports). -1 means "not
-	// computed" (no imports file supplied), distinct from a genuine 0.
-	ImportedBy int `json:"imported_by"`
+	// ImportedBy is the count of distinct packages depending on this module.
+	// The -enrich pass fills it from ecosyste.ms; a -imports file (deps.dev
+	// BigQuery) overrides it when supplied. -1 means "not computed", distinct
+	// from a genuine 0. DependentRepos is the analogous count of dependent
+	// repositories (ecosyste.ms only).
+	ImportedBy     int `json:"imported_by"`
+	DependentRepos int `json:"dependent_repos"`
 }
 
 // GraphQLRequest is the POST body sent to the GitHub GraphQL endpoint.

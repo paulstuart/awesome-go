@@ -30,7 +30,7 @@ func main() {
 	outPath := flag.String("out", "projects.jsonl", "path to write the JSONL dataset")
 	batchSize := flag.Int("batch", gather.DefaultBatchSize, "repositories per GraphQL request")
 	dryRun := flag.Bool("dry-run", false, "parse and report only; skip all network calls")
-	enrich := flag.Bool("enrich", false, "also fetch OpenSSF Scorecard adoption signals from deps.dev")
+	enrich := flag.Bool("enrich", false, "also fetch adoption signals: OpenSSF Scorecard (deps.dev) + dependent counts (ecosyste.ms)")
 	importsPath := flag.String("imports", "", "path to a deps.dev import-counts file (module,count) to add imported_by; see cmd/gather/imports.sql")
 	flag.Parse()
 
@@ -81,7 +81,7 @@ func run(readmePath, outPath string, batchSize int, dryRun, enrich bool, imports
 			ectx, ecancel := context.WithTimeout(context.Background(), 30*time.Minute)
 			defer ecancel()
 
-			log.Printf("enriching with OpenSSF Scorecard from deps.dev ...")
+			log.Printf("enriching with Scorecard (deps.dev) + dependent counts (ecosyste.ms) ...")
 			var errs []error
 			adoption, errs = gather.NewEnricher().EnrichAll(ectx, projects)
 			log.Printf("enriched %d repositories (%d lookups failed)", len(adoption), len(errs))
