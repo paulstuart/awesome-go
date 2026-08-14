@@ -10,7 +10,7 @@
 //
 //	GITHUB_TOKEN=ghp_xxx go run ./cmd/gather
 //	go run ./cmd/gather -readme README.md -out projects.jsonl -batch 50
-//	go run ./cmd/gather -dry-run   # parse + report only, no network
+//	go run ./cmd/gather -dry-run   # parse + report only: no network, no write
 package main
 
 import (
@@ -29,7 +29,7 @@ func main() {
 	readmePath := flag.String("readme", "README.md", "path to the awesome-go README")
 	outPath := flag.String("out", "projects.jsonl", "path to write the JSONL dataset")
 	batchSize := flag.Int("batch", gather.DefaultBatchSize, "repositories per GraphQL request")
-	dryRun := flag.Bool("dry-run", false, "parse and report only; skip all network calls")
+	dryRun := flag.Bool("dry-run", false, "parse and report only; skip all network calls and leave -out unwritten")
 	enrich := flag.Bool("enrich", false, "also fetch adoption signals: OpenSSF Scorecard (deps.dev) + dependent counts (ecosyste.ms)")
 	importsPath := flag.String("imports", "", "path to a deps.dev import-counts file (module,count) to add imported_by; see cmd/gather/imports.sql")
 	flag.Parse()
@@ -57,46 +57,47 @@ func run(readmePath, outPath string, batchSize int, dryRun, enrich bool, imports
 		log.Printf("loaded import counts for %d modules from %s", len(imports), importsPath)
 	}
 
-	var metrics map[string]gather.RepositoryData
-	var adoption map[string]gather.Adoption
+	// Report and stop: a dry run must not touch outPath. Assembling records from
+	// an empty metrics map and writing them would silently replace a fully
+	// enriched dataset (~10 minutes of network) with metric-less placeholders.
 	if dryRun {
-		log.Printf("dry-run: skipping GitHub fetch")
-		metrics = map[string]gather.RepositoryData{}
-	} else {
-		token := os.Getenv("GITHUB_TOKEN")
-		fetcher := gather.NewFetcher(token)
-		fetcher.BatchSize = batchSize
+		log.Printf("dry-run: skipping GitHub fetch; %s left untouched", outPath)
+		return nil
+	}
 
-		// Generous budget: the fetch is ~8 min, and transient-error backoffs can
-		// add several more, so keep headroom rather than aborting a slow run.
-		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
-		defer cancel()
+	token := os.Getenv("GITHUB_TOKEN")
+	fetcher := gather.NewFetcher(token)
+	fetcher.BatchSize = batchSize
 
-		log.Printf("fetching GitHub metrics in batches of %d ...", batchSize)
-		var fetchErrs []error
-		metrics, fetchErrs = fetcher.FetchAll(ctx, projects)
-		// Abort (don't write a truncated dataset) if the run was cancelled or
-		// nothing came back; otherwise tolerate a few skipped repos.
-		if ctx.Err() != nil {
-			return fmt.Errorf("fetch metrics aborted: %w", ctx.Err())
-		}
-		if len(metrics) == 0 {
-			return fmt.Errorf("fetch metrics: no repositories fetched (%d errors, first: %v)", len(fetchErrs), firstErr(fetchErrs))
-		}
-		log.Printf("fetched metrics for %d repositories (%d skipped)", len(metrics), len(fetchErrs))
-		for _, e := range fetchErrs {
-			log.Printf("  fetch skip: %v", e)
-		}
+	// Generous budget: the fetch is ~8 min, and transient-error backoffs can
+	// add several more, so keep headroom rather than aborting a slow run.
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
+	defer cancel()
 
-		if enrich {
-			ectx, ecancel := context.WithTimeout(context.Background(), 30*time.Minute)
-			defer ecancel()
+	log.Printf("fetching GitHub metrics in batches of %d ...", batchSize)
+	metrics, fetchErrs := fetcher.FetchAll(ctx, projects)
+	// Abort (don't write a truncated dataset) if the run was cancelled or
+	// nothing came back; otherwise tolerate a few skipped repos.
+	if ctx.Err() != nil {
+		return fmt.Errorf("fetch metrics aborted: %w", ctx.Err())
+	}
+	if len(metrics) == 0 {
+		return fmt.Errorf("fetch metrics: no repositories fetched (%d errors, first: %v)", len(fetchErrs), firstErr(fetchErrs))
+	}
+	log.Printf("fetched metrics for %d repositories (%d skipped)", len(metrics), len(fetchErrs))
+	for _, e := range fetchErrs {
+		log.Printf("  fetch skip: %v", e)
+	}
 
-			log.Printf("enriching with Scorecard (deps.dev) + dependent counts (ecosyste.ms) ...")
-			var errs []error
-			adoption, errs = gather.NewEnricher().EnrichAll(ectx, projects)
-			log.Printf("enriched %d repositories (%d lookups failed)", len(adoption), len(errs))
-		}
+	var adoption map[string]gather.Adoption
+	if enrich {
+		ectx, ecancel := context.WithTimeout(context.Background(), 30*time.Minute)
+		defer ecancel()
+
+		log.Printf("enriching with Scorecard (deps.dev) + dependent counts (ecosyste.ms) ...")
+		var errs []error
+		adoption, errs = gather.NewEnricher().EnrichAll(ectx, projects)
+		log.Printf("enriched %d repositories (%d lookups failed)", len(adoption), len(errs))
 	}
 
 	enriched := gather.Assemble(projects, metrics, adoption, imports, time.Now().UTC())
