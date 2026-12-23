@@ -66,14 +66,15 @@ type GraphQLRequest struct {
 }
 
 // GraphQLResponse is the top-level GraphQL reply. Data is keyed by the per-repo
-// alias (r0, r1, …); a null repository (renamed/deleted/private) appears as a
-// zero-value RepositoryData plus an entry in Errors.
+// alias (r0, r1, …). A null repository appears as a zero-value RepositoryData
+// plus an entry in Errors: type NOT_FOUND when it is deleted or private, any
+// other type when GitHub failed to answer for it (e.g. a timeout).
 type GraphQLResponse struct {
 	Data   map[string]RepositoryData `json:"data"`
 	Errors []struct {
-		Type    string   `json:"type"`
-		Path    []string `json:"path"`
-		Message string   `json:"message"`
+		Type    string `json:"type"`
+		Path    []any  `json:"path"` // field names and list indexes
+		Message string `json:"message"`
 	} `json:"errors,omitempty"`
 }
 

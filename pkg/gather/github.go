@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -46,8 +48,11 @@ func NewFetcher(token string) *Fetcher {
 
 // FetchAll enriches every GitHub project in projects with live metrics,
 // returning a map keyed by lowercased "owner/repo". Non-GitHub projects are
-// ignored (their metrics stay unavailable). Repos that GitHub returns as null
-// (renamed/deleted/private) are simply absent from the result map.
+// ignored (their metrics stay unavailable). Repos that GitHub reports as
+// NOT_FOUND (deleted/private) are simply absent from the result map.
+//
+// GitHub can also answer 200 while failing on individual repos; those are
+// fetched again in smaller requests, see fetchChunkOrSplit.
 //
 // A batch that keeps failing after retries (e.g. one repo whose GraphQL query
 // is too expensive and 502s server-side) is split and retried down to single
@@ -102,63 +107,85 @@ func (f *Fetcher) FetchAll(ctx context.Context, projects []*catalog.Project) (ma
 // (network failure or a 429/5xx from GitHub) before giving up.
 const maxRetries = 4
 
-// fetchChunkOrSplit fetches a chunk, and on failure bisects it and recurses so
-// a single offending repo (e.g. one whose GraphQL query is too expensive and
-// 502s) is isolated and skipped rather than failing its whole batch. Returns
-// the fetched data plus a non-fatal error per skipped repo. It stops splitting
-// on context cancellation, surfacing that error so the caller can abort.
+// fetchChunkOrSplit fetches a chunk, then recurses on whatever failed so one
+// offending repo (e.g. one whose GraphQL query is too expensive) is isolated
+// and skipped rather than failing its whole batch. It handles both failure
+// shapes: the request failing outright, and a 200 whose errors cover only some
+// repos. Returns the fetched data plus a non-fatal error per skipped repo. It
+// stops on context cancellation, surfacing that error so the caller can abort.
 func (f *Fetcher) fetchChunkOrSplit(ctx context.Context, chunk []*catalog.Project, since string) (map[string]RepositoryData, []error) {
-	data, err := f.fetchChunk(ctx, chunk, since)
-	if err == nil {
+	data, failed, err := f.fetchChunk(ctx, chunk, since)
+	if err != nil {
+		data, failed = make(map[string]RepositoryData), chunk
+	}
+	if len(failed) == 0 {
 		return data, nil
 	}
 	if ctx.Err() != nil {
 		return data, []error{ctx.Err()} // cancelled/timed out — splitting won't help
 	}
-	if len(chunk) <= 1 {
-		who := "batch"
-		if len(chunk) == 1 {
-			who = chunk[0].Owner + "/" + chunk[0].Repo
+	if len(chunk) == 1 {
+		if err == nil {
+			err = errors.New("github returned an error for this repository")
 		}
-		return nil, []error{fmt.Errorf("skip %s: %w", who, err)}
+		return data, []error{fmt.Errorf("skip %s/%s: %w", chunk[0].Owner, chunk[0].Repo, err)}
 	}
 
-	mid := len(chunk) / 2
-	left, lerr := f.fetchChunkOrSplit(ctx, chunk[:mid], since)
-	right, rerr := f.fetchChunkOrSplit(ctx, chunk[mid:], since)
-	out := make(map[string]RepositoryData, len(left)+len(right))
-	maps.Copy(out, left)
-	maps.Copy(out, right)
-	return out, append(lerr, rerr...)
+	// Halve, so every retry is smaller than the request that failed.
+	var errs []error
+	for part := range slices.Chunk(failed, (len(failed)+1)/2) {
+		partData, partErrs := f.fetchChunkOrSplit(ctx, part, since)
+		maps.Copy(data, partData)
+		errs = append(errs, partErrs...)
+	}
+	return data, errs
 }
 
 // fetchChunk builds an aliased query for chunk, executes it (with retry on
-// transient errors), and maps the aliases back to "owner/repo" keys.
-func (f *Fetcher) fetchChunk(ctx context.Context, chunk []*catalog.Project, since string) (map[string]RepositoryData, error) {
+// transient errors), and maps the aliases back to "owner/repo" keys. failed
+// lists the repos GitHub returned an error for, other than NOT_FOUND; they are
+// left out of data, since even a non-null entry may be missing fields.
+func (f *Fetcher) fetchChunk(ctx context.Context, chunk []*catalog.Project, since string) (data map[string]RepositoryData, failed []*catalog.Project, err error) {
 	query, aliasToKey := buildQuery(chunk, since)
 
 	body, err := json.Marshal(GraphQLRequest{Query: query})
 	if err != nil {
-		return nil, fmt.Errorf("marshal query: %w", err)
+		return nil, nil, fmt.Errorf("marshal query: %w", err)
 	}
 
 	gqlResp, err := f.doWithRetry(ctx, body)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	out := make(map[string]RepositoryData, len(chunk))
-	for alias, data := range gqlResp.Data {
-		// Null repositories decode to a zero value; skip them.
-		if data.NameWithOwner == "" && data.PushedAt == "" {
-			continue
+	notFound := make(map[string]bool)
+	errored := make(map[string]bool)
+	for _, e := range gqlResp.Errors {
+		if len(e.Path) == 0 {
+			continue // request-wide; the affected repos come back null below
 		}
-		if key, ok := aliasToKey[alias]; ok {
-			out[key] = data
+		alias, _ := e.Path[0].(string)
+		if e.Type == "NOT_FOUND" && len(e.Path) == 1 {
+			notFound[alias] = true
+		} else {
+			errored[alias] = true
 		}
 	}
 
-	return out, nil
+	data = make(map[string]RepositoryData, len(chunk))
+	for i, p := range chunk {
+		alias := "r" + strconv.Itoa(i)
+		repo := gqlResp.Data[alias]
+		switch {
+		case notFound[alias]:
+		case errored[alias] || repo.NameWithOwner == "":
+			failed = append(failed, p)
+		default:
+			data[aliasToKey[alias]] = repo
+		}
+	}
+
+	return data, failed, nil
 }
 
 // doWithRetry POSTs body to the GraphQL endpoint and returns the decoded
