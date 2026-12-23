@@ -41,6 +41,8 @@ Please take a quick gander at the [contribution guidelines](https://github.com/a
 
 > _If you see a package or project here that is no longer maintained or is not a good fit, please submit a pull request to improve this file. Thank you!_
 
+**Find a library:** search and sort every project here by activity, popularity, security score, and real-world use in the [observatory dashboard](https://paulstuart.github.io/awesome-go/).
+
 ## Contents
 
 <details>
