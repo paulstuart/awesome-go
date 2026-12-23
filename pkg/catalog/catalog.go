@@ -181,13 +181,20 @@ func extractCategory(doc *goquery.Document, selector string) (*Category, error) 
 
 		var links []Link
 		ul.Find("li").Each(func(_ int, selLi *goquery.Selection) {
-			selLink := selLi.Find("a")
+			// A section's last item can absorb the "back to top" link that
+			// follows it (markdown lazy continuation). Work on a clone: the
+			// site build renders doc again after extraction.
+			selLi = selLi.Clone()
+			selLi.Find(`a[href="#contents"]`).Remove()
+
+			// The entry is the first link; later ones belong to the description.
+			selLink := selLi.Find("a").First()
 			linkURL, _ := selLink.Attr("href")
 			link := Link{
 				Title: selLink.Text(),
 				// FIXME(kazhuravlev): Title contains only title but
 				// 	description contains Title + description
-				Description: selLi.Text(),
+				Description: strings.TrimSpace(selLi.Text()),
 				URL:         linkURL,
 			}
 			links = append(links, link)

@@ -341,3 +341,51 @@ func TestBuildProjects_RelatedStaysInCategory(t *testing.T) {
 		t.Errorf("c: got %d related, want 0 (sole member of its category)", got)
 	}
 }
+
+// TestExtractCategories_TitleIsFirstLinkOnly covers two ways extra links leaked
+// into an entry: links inside the description, and the "back to top" link that
+// markdown folds into a section's last item when no blank line separates them.
+func TestExtractCategories_TitleIsFirstLinkOnly(t *testing.T) {
+	path := writeReadme(t, `# Awesome Go
+
+## Contents
+
+- [Awesome Go](#awesome-go)
+  - [Validation](#validation)
+
+## Validation
+
+- [igdb](https://github.com/Henry-Sarabia/igdb) - Client for the [Internet Game Database API](https://api.igdb.com/).
+- [Zog](https://github.com/Oudwins/zog) - A [Zod](https://github.com/colinhacks/zod) inspired schema builder.
+  **[⬆ back to top](#contents)**
+`)
+
+	categories, _, err := LoadFromReadme(path)
+	if err != nil {
+		t.Fatalf("LoadFromReadme: %v", err)
+	}
+
+	want := []Link{
+		{
+			Title:       "igdb",
+			URL:         "https://github.com/Henry-Sarabia/igdb",
+			Description: "igdb - Client for the Internet Game Database API.",
+			ProjectSlug: "igdb-henry-sarabia-github",
+		},
+		{
+			Title:       "Zog",
+			URL:         "https://github.com/Oudwins/zog",
+			Description: "Zog - A Zod inspired schema builder.",
+			ProjectSlug: "zog-oudwins-github",
+		},
+	}
+	got := categories["#validation"].Links
+	if len(got) != len(want) {
+		t.Fatalf("got %d links, want %d: %+v", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("link %d:\n got %+v\nwant %+v", i, got[i], want[i])
+		}
+	}
+}
