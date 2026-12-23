@@ -9,6 +9,8 @@ This document summarizes the project context and the conventions that language m
 - Key entry points:
   - `main.go`: reads `README.md`, builds category pages, and writes artifacts to `out/` using templates in `tmpl/`.
   - `pkg/markdown` and `pkg/slug`: helper packages used by the generator.
+  - `cmd/gather`: opt-in tool that enriches the list into `projects.jsonl` (see `cmd/gather/README.md`).
+  - `pkg/observatory`: renders `projects.jsonl` as the dashboard at `out/observatory/`.
   - `.github/workflows/`: CI pipelines for PR quality validation, stale checks, site deployment, and Go tests.
 
 ## When Modifying the Awesome List

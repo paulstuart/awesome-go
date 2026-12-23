@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>awesome-go observatory</title>
+<meta name="claude:search" content="Searchable dashboard of every project in the awesome-go list, with vitality score, stars, OpenSSF Scorecard and imported-by counts. Filter by one or more categories and sort any column to find a Go library worth depending on. Charts on top, dense table below.">
+<style>
+  :root {
+    color-scheme: light;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+
+    --plane:   #f5f7f7;
+    --surface: #ffffff;
+    --surface-2: #fbfcfc;
+    --ink:     #0d1414;
+    --ink-2:   #4a5658;
+    --muted:   #7a8789;
+    --grid:    #e4e8e8;
+    --hair:    rgba(13, 20, 20, 0.10);
+    --hair-strong: rgba(13, 20, 20, 0.16);
+
+    --accent:      #00add8;
+    --accent-ink:  #007a99;
+    --accent-wash: rgba(0, 173, 216, 0.10);
+
+    --series-1:        #2a78d6;
+    --series-1-strong: #104281;
+
+    --good:  #0ca30c;
+    --fair:  #d38b00;
+    --weak:  #db5b4a;
+    --none:  #b3bcbc;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --plane:   #0b0e0e;
+      --surface: #15191a;
+      --surface-2: #1a1f20;
+      --ink:     #eef2f2;
+      --ink-2:   #b6c0c0;
+      --muted:   #83908f;
+      --grid:    #232a2a;
+      --hair:    rgba(255, 255, 255, 0.10);
+      --hair-strong: rgba(255, 255, 255, 0.16);
+
+      --accent:      #22c8ec;
+      --accent-ink:  #4fd4f2;
+      --accent-wash: rgba(34, 200, 236, 0.12);
+
+      --series-1:        #3987e5;
+      --series-1-strong: #9ec5f4;
+
+      --good:  #23c723;
+      --fair:  #f0a828;
+      --weak:  #ef7a6a;
+      --none:  #4a5555;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --plane:   #0b0e0e;
+    --surface: #15191a;
+    --surface-2: #1a1f20;
+    --ink:     #eef2f2;
+    --ink-2:   #b6c0c0;
+    --muted:   #83908f;
+    --grid:    #232a2a;
+    --hair:    rgba(255, 255, 255, 0.10);
+    --hair-strong: rgba(255, 255, 255, 0.16);
+
+    --accent:      #22c8ec;
+    --accent-ink:  #4fd4f2;
+    --accent-wash: rgba(34, 200, 236, 0.12);
+
+    --series-1:        #3987e5;
+    --series-1-strong: #9ec5f4;
+
+    --good:  #23c723;
+    --fair:  #f0a828;
+    --weak:  #ef7a6a;
+    --none:  #4a5555;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--plane);
+    color: var(--ink);
+    font: 14px/1.5 var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 32px 24px 72px; }
+
+  a { color: var(--accent-ink); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+
+  /* header */
+  header { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; flex-wrap: wrap; }
+  .eyebrow {
+    font-family: var(--mono); font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase;
+    color: var(--accent-ink); margin: 0 0 10px;
+  }
+  h1 { font-size: clamp(28px, 4vw, 40px); line-height: 1.08; margin: 0 0 12px; letter-spacing: -0.02em; text-wrap: balance; font-weight: 680; }
+  .lede { color: var(--ink-2); max-width: 62ch; margin: 0; font-size: 15.5px; }
+  .lede code { font-family: var(--mono); font-size: 0.9em; color: var(--ink); background: var(--accent-wash); padding: 1px 5px; border-radius: 4px; }
+
+  .toggle {
+    font-family: var(--mono); font-size: 12px; color: var(--ink-2); cursor: pointer;
+    background: var(--surface); border: 1px solid var(--hair-strong); border-radius: 999px;
+    padding: 7px 13px; display: inline-flex; align-items: center; gap: 7px; white-space: nowrap;
+  }
+  .toggle:hover { border-color: var(--accent); color: var(--ink); }
+
+  /* stat tiles */
+  .tiles { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin: 30px 0 26px; }
+  .tile { background: var(--surface); border: 1px solid var(--hair); border-radius: 12px; padding: 15px 16px; }
+  .tile .k { font-family: var(--mono); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin: 0 0 8px; }
+  .tile .v { font-size: 27px; font-weight: 650; letter-spacing: -0.02em; line-height: 1; }
+  .tile .s { font-size: 12.5px; color: var(--ink-2); margin-top: 6px; }
+
+  /* panels */
+  .panels { display: grid; grid-template-columns: 1.5fr 1fr 1fr; gap: 14px; margin-bottom: 26px; }
+  .panel { background: var(--surface); border: 1px solid var(--hair); border-radius: 12px; padding: 16px 18px 18px; min-width: 0; }
+  .panel h2 { font-size: 13px; letter-spacing: 0.01em; margin: 0 0 2px; font-weight: 640; }
+  .panel .sub { font-size: 12px; color: var(--muted); margin: 0 0 16px; font-family: var(--mono); }
+
+  .hist { display: flex; align-items: flex-end; gap: 4px; height: 132px; border-bottom: 1px solid var(--grid); }
+  .hist .bar { flex: 1; background: var(--series-1); border-radius: 3px 3px 0 0; min-height: 2px; transition: filter .12s; }
+  .hist .bar.med { background: var(--series-1-strong); }
+  .hist .bar:hover { filter: brightness(1.12); }
+  .hist-x { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 10.5px; color: var(--muted); margin-top: 6px; }
+  .axis-note { font-family: var(--mono); font-size: 10.5px; color: var(--muted); margin-top: 9px; }
+  .medmark { color: var(--series-1-strong); font-weight: 600; }
+
+  .seg { display: flex; height: 30px; border-radius: 7px; overflow: hidden; border: 1px solid var(--hair); }
+  .seg > span { display: block; }
+  .seg .g { background: var(--good); }
+  .seg .f { background: var(--fair); }
+  .seg .w { background: var(--weak); }
+  .seg .n { background: var(--none); }
+  .legend { display: grid; gap: 7px; margin-top: 14px; }
+  .legend .row { display: flex; align-items: center; gap: 9px; font-size: 12.5px; }
+  .legend .dot { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+  .legend .lbl { color: var(--ink-2); }
+  .legend .num { margin-left: auto; font-family: var(--mono); font-variant-numeric: tabular-nums; color: var(--ink); }
+
+  .cats { display: grid; gap: 8px; }
+  .cats .row { display: grid; grid-template-columns: 92px 1fr 34px; align-items: center; gap: 9px; font-size: 12px; }
+  .cats .name { color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cats .track { height: 8px; background: var(--grid); border-radius: 999px; overflow: hidden; }
+  .cats .fill { display: block; height: 100%; background: var(--series-1); border-radius: 999px; }
+  .cats .n { font-family: var(--mono); font-variant-numeric: tabular-nums; text-align: right; color: var(--ink); }
+
+  /* controls */
+  .controls { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+  .search { flex: 1; min-width: 220px; }
+  input[type="search"], .cat-btn {
+    font-family: var(--sans); font-size: 13.5px; color: var(--ink);
+    background: var(--surface); border: 1px solid var(--hair-strong); border-radius: 9px;
+    padding: 9px 12px; width: 100%;
+  }
+  .chip-toggle {
+    font-family: var(--mono); font-size: 12px; color: var(--ink-2); cursor: pointer; user-select: none;
+    background: var(--surface); border: 1px solid var(--hair-strong); border-radius: 999px; padding: 8px 13px;
+  }
+  .chip-toggle[aria-pressed="true"] { background: var(--accent-wash); border-color: var(--accent); color: var(--ink); }
+
+  /* category multi-select */
+  .cat-filter { position: relative; }
+  .cat-btn { width: auto; cursor: pointer; white-space: nowrap; }
+  .cat-btn::after { content: "▾"; color: var(--muted); margin-left: 8px; }
+  .cat-btn[aria-expanded="true"], .cat-btn.on { border-color: var(--accent); }
+  .cat-pop {
+    position: absolute; z-index: 40; top: calc(100% + 6px); right: 0; width: min(320px, calc(100vw - 48px));
+    background: var(--surface); border: 1px solid var(--hair-strong); border-radius: 12px; padding: 10px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+  }
+  .cat-list { max-height: 300px; overflow-y: auto; margin-top: 8px; }
+  .cat-list label { display: flex; align-items: center; gap: 9px; padding: 6px 8px; border-radius: 7px; cursor: pointer; font-size: 13px; }
+  .cat-list label:hover { background: var(--accent-wash); }
+  .cat-list label[hidden] { display: none; }
+  .cat-list input { accent-color: var(--accent); margin: 0; flex: none; }
+  .cat-list .n { margin-left: auto; font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+  .picked { display: flex; flex-wrap: wrap; gap: 7px; margin: 0 0 14px; }
+  .picked:empty { display: none; }
+  .picked button {
+    font-family: var(--mono); font-size: 11.5px; color: var(--ink); cursor: pointer;
+    background: var(--accent-wash); border: 1px solid var(--accent); border-radius: 999px; padding: 4px 11px;
+  }
+  .picked .clear { background: none; border-color: transparent; color: var(--accent-ink); }
+
+  /* table */
+  .table-wrap { background: var(--surface); border: 1px solid var(--hair); border-radius: 12px; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 780px; }
+  thead th {
+    background: var(--surface-2); text-align: left; padding: 0; border-bottom: 1px solid var(--hair-strong);
+  }
+  thead button {
+    all: unset; box-sizing: border-box; width: 100%; cursor: pointer; padding: 11px 14px; white-space: nowrap;
+    color: var(--ink-2); font-weight: 600; font-size: 11.5px; letter-spacing: 0.04em; text-transform: uppercase;
+  }
+  thead button:hover { color: var(--ink); }
+  thead button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  thead .arrow { color: var(--accent-ink); font-size: 10px; }
+  thead th.num button, td.num { text-align: right; font-variant-numeric: tabular-nums; font-family: var(--mono); }
+  tbody td { padding: 11px 14px; border-bottom: 1px solid var(--hair); vertical-align: middle; }
+  tbody tr:last-child td { border-bottom: none; }
+  tbody tr:hover { background: var(--surface-2); }
+  .proj { display: flex; flex-direction: column; gap: 2px; max-width: 380px; }
+  .proj .nm { font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .proj .ds { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 380px; }
+  .cat-pill { font-family: var(--mono); font-size: 11px; color: var(--ink-2); background: var(--surface-2); border: 1px solid var(--hair); padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+  .arch { font-family: var(--mono); font-size: 10px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--weak); border: 1px solid var(--weak); border-radius: 4px; padding: 0 5px; }
+  .dim { color: var(--muted); }
+
+  .meter { display: flex; align-items: center; gap: 9px; justify-content: flex-end; }
+  .meter .track { width: 54px; height: 7px; background: var(--grid); border-radius: 999px; overflow: hidden; }
+  .meter .fill { display: block; height: 100%; background: var(--series-1); border-radius: 999px; }
+  .meter .val { width: 34px; text-align: right; }
+
+  .sc { display: inline-flex; align-items: center; gap: 7px; }
+  .sc .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+  .sc.g .dot { background: var(--good); } .sc.f .dot { background: var(--fair); } .sc.w .dot { background: var(--weak); }
+
+  .foot-note { color: var(--muted); font-size: 12px; margin: 12px 2px 0; font-family: var(--mono); }
+  .empty { padding: 40px; text-align: center; color: var(--muted); }
+
+  footer { margin-top: 40px; padding-top: 20px; border-top: 1px solid var(--hair); color: var(--muted); font-size: 12.5px; }
+  footer code { font-family: var(--mono); color: var(--ink-2); }
+
+  #tip {
+    position: fixed; pointer-events: none; z-index: 50; opacity: 0; transition: opacity .1s;
+    background: var(--ink); color: var(--plane); font-family: var(--mono); font-size: 11.5px;
+    padding: 5px 9px; border-radius: 6px; white-space: nowrap; transform: translate(-50%, -130%);
+  }
+
+  @media (max-width: 900px) {
+    .tiles { grid-template-columns: repeat(2, 1fr); }
+    .panels { grid-template-columns: 1fr; }
+    .controls { position: relative; }
+    .cat-filter { position: static; }
+    .cat-pop { left: 0; width: auto; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <p class="eyebrow">awesome-go &middot; offline dataset</p>
+      <h1>The Go ecosystem, scored for reuse</h1>
+      <p class="lede">Every project in the <a href="https://github.com/avelino/awesome-go">awesome-go</a> list, enriched with GitHub health, OpenSSF Scorecard, and real module-level adoption — so you can find a library worth depending on before building your own. Generated offline by <code>cmd/gather</code> into <code>projects.jsonl</code>.</p>
+    </div>
+    <button class="toggle" id="themeBtn" type="button" aria-label="Toggle color theme"><span id="themeIcon">◐</span> <span id="themeLbl">Theme</span></button>
+  </header>
+
+  <section class="tiles" id="tiles"></section>
+
+  <section class="panels">
+    <div class="panel">
+      <h2>Vitality distribution</h2>
+      <p class="sub">0&ndash;100 &middot; worth-depending-on score</p>
+      <div class="hist" id="hist"></div>
+      <div class="hist-x"><span>0</span><span>20</span><span>40</span><span>60</span><span>80</span><span>100</span></div>
+      <p class="axis-note">median <span class="medmark" id="medlabel"></span> &middot; each bar = # projects in that 10-pt band</p>
+    </div>
+    <div class="panel">
+      <h2>OpenSSF Scorecard</h2>
+      <p class="sub">security &amp; maintenance, 0&ndash;10</p>
+      <div class="seg" id="seg"></div>
+      <div class="legend" id="scLegend"></div>
+    </div>
+    <div class="panel">
+      <h2>Largest categories</h2>
+      <p class="sub">by project count</p>
+      <div class="cats" id="cats"></div>
+    </div>
+  </section>
+
+  <div class="controls">
+    <div class="search"><input id="q" type="search" aria-label="Search projects" autocomplete="off"></div>
+    <div class="cat-filter" id="catFilter">
+      <button class="cat-btn" id="catBtn" type="button" aria-expanded="false" aria-controls="catPop">All categories</button>
+      <div class="cat-pop" id="catPop" role="group" aria-label="Filter by category" hidden>
+        <input id="catQ" type="search" placeholder="Find a category…" aria-label="Find a category" autocomplete="off">
+        <div class="cat-list" id="catList"></div>
+      </div>
+    </div>
+    <button class="chip-toggle" id="fImp" type="button" aria-pressed="false">imported &gt; 0</button>
+    <button class="chip-toggle" id="fSc" type="button" aria-pressed="false">has Scorecard</button>
+    <button class="chip-toggle" id="fArch" type="button" aria-pressed="false">hide archived</button>
+  </div>
+  <div class="picked" id="picked" aria-label="Selected categories"></div>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr id="head"></tr></thead>
+      <tbody id="body"></tbody>
+    </table>
+  </div>
+  <p class="foot-note" id="count" role="status"></p>
+
+  <footer>
+    Snapshot from <span id="asOf"></span>. Vitality blends recent activity, popularity, momentum, and issue/PR maintenance, then adds a headroom-scaled bonus for real adoption (dependent packages via <a href="https://ecosyste.ms">ecosyste.ms</a>). Scorecard from <a href="https://deps.dev">deps.dev</a>. Regenerate with <code>go run ./cmd/gather -enrich</code>.
+  </footer>
+</div>
+
+<div id="tip"></div>
+
+<script type="application/json" id="data">{{.}}</script>
+<script>
+(() => {
+  const { stats, vhist, cats, top_n, scband, rows } = JSON.parse(document.getElementById("data").textContent);
+  const $ = (s) => document.querySelector(s);
+  const fmt = (n) => n.toLocaleString("en-US");
+  const compact = (n) => n >= 1e6 ? (n/1e6).toFixed(2)+"M" : n >= 1e3 ? (n/1e3).toFixed(n>=1e4?0:1)+"k" : ""+n;
+  const ENT = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+  const esc = (s) => String(s).replace(/[&<>"']/g, c => ENT[c]);
+  const collator = new Intl.Collator("en", { sensitivity: "base", numeric: true });
+
+  $("#q").placeholder = `Search ${fmt(stats.total)} projects by name, description, category…`;
+  $("#asOf").textContent = stats.as_of;
+
+  /* tiles */
+  $("#tiles").innerHTML = [
+    { k: "Projects", v: fmt(stats.total), s: `${fmt(stats.metrics_ok)} with GitHub metrics` },
+    { k: "Median vitality", v: stats.vit_median, s: `mean ${stats.vit_mean} · 0–100` },
+    { k: "With Scorecard", v: fmt(stats.has_scorecard), s: `of ${fmt(stats.total)} · OpenSSF` },
+    { k: "Most imported", v: compact(stats.most_imported), s: esc(stats.most_imported_name) + " · dependents" },
+    { k: "Combined stars", v: compact(stats.total_stars), s: `${cats.length} categories` },
+  ].map(t => `<div class="tile"><p class="k">${t.k}</p><div class="v">${t.v}</div><div class="s">${t.s}</div></div>`).join("");
+
+  /* histogram */
+  const hmax = Math.max(...vhist);
+  const medBin = Math.min(9, Math.floor(stats.vit_median / 10));
+  $("#hist").innerHTML = vhist.map((c, i) =>
+    `<div class="bar${i===medBin?" med":""}" style="height:${Math.max(2, c/hmax*100)}%" data-tip="${i*10}–${i===9?100:i*10+9}: ${fmt(c)} projects"></div>`).join("");
+  $("#medlabel").textContent = stats.vit_median;
+
+  /* scorecard segmented bar */
+  const segs = [
+    { c: "g", key: "good", lbl: "Strong (7–10)", col: "--good" },
+    { c: "f", key: "fair", lbl: "Fair (4–7)", col: "--fair" },
+    { c: "w", key: "weak", lbl: "Weak (0–4)", col: "--weak" },
+    { c: "n", key: "none", lbl: "No Scorecard", col: "--none" },
+  ];
+  $("#seg").innerHTML = segs.map(s =>
+    `<span class="${s.c}" style="width:${scband[s.key]/stats.total*100}%" data-tip="${s.lbl}: ${fmt(scband[s.key])}"></span>`).join("");
+  $("#scLegend").innerHTML = segs.map(s =>
+    `<div class="row"><span class="dot" style="background:var(${s.col})"></span><span class="lbl">${s.lbl}</span><span class="num">${fmt(scband[s.key])}</span></div>`).join("");
+
+  /* largest categories */
+  $("#cats").innerHTML = cats.slice(0, top_n).map(c =>
+    `<div class="row"><span class="name" title="${esc(c.name)}">${esc(c.name)}</span><span class="track"><span class="fill" style="width:${c.n/cats[0].n*100}%"></span></span><span class="n">${c.n}</span></div>`).join("");
+
+  /* table */
+  const cols = [
+    { id: "n",  label: "Project", first: 1 },
+    { id: "c",  label: "Category", first: 1 },
+    { id: "st", label: "Stars", num: true, first: -1 },
+    { id: "v",  label: "Vitality", num: true, first: -1 },
+    { id: "ib", label: "Imported by", num: true, first: -1 },
+    { id: "sc", label: "Scorecard", num: true, first: -1 },
+    { id: "lp", label: "Last push", num: true, first: 1 },
+  ];
+  let sortKey = "v", sortDir = -1;
+  const RENDER_CAP = 120;
+  const state = { q: "", cats: new Set(), imp: false, sc: false, arch: false };
+
+  $("#head").innerHTML = cols.map(c =>
+    `<th scope="col" class="${c.num?"num":""}" data-key="${c.id}"><button type="button">${c.label} <span class="arrow"></span></button></th>`).join("");
+
+  function markSort() {
+    for (const th of $("#head").children) {
+      const on = th.dataset.key === sortKey;
+      th.querySelector(".arrow").textContent = on ? (sortDir < 0 ? "▼" : "▲") : "";
+      if (on) th.setAttribute("aria-sort", sortDir < 0 ? "descending" : "ascending");
+      else th.removeAttribute("aria-sort");
+    }
+  }
+  $("#head").addEventListener("click", e => {
+    const th = e.target.closest("th");
+    if (!th) return;
+    const k = th.dataset.key;
+    if (k === sortKey) sortDir *= -1;
+    else { sortKey = k; sortDir = cols.find(c => c.id === k).first; }
+    markSort(); render();
+  });
+
+  const scClass = (v) => v >= 7 ? "g" : v >= 4 ? "f" : "w";
+  const none = `<span class="dim">—</span>`;
+
+  function compare(a, b) {
+    const av = a[sortKey], bv = b[sortKey];
+    const d = typeof av === "string" ? collator.compare(av, bv) : av - bv;
+    return sortDir * d || collator.compare(a.n, b.n);
+  }
+
+  function render() {
+    const q = state.q.trim().toLowerCase();
+    const view = rows.filter(r => {
+      if (state.cats.size && !state.cats.has(r.c)) return false;
+      if (state.imp && !(r.ib > 0)) return false;
+      if (state.sc && r.sc < 0) return false;
+      if (state.arch && r.ar) return false;
+      return !q || r.n.toLowerCase().includes(q) || r.d.toLowerCase().includes(q) || r.c.toLowerCase().includes(q);
+    }).sort(compare);
+
+    $("#body").innerHTML = view.slice(0, RENDER_CAP).map(r => `<tr>
+        <td><div class="proj"><span class="nm"><a href="${esc(r.u)}" target="_blank" rel="noopener">${esc(r.n)}</a>${r.ar ? ` <span class="arch">archived</span>` : ""}</span><span class="ds">${esc(r.d)}</span></div></td>
+        <td><span class="cat-pill">${esc(r.c)}</span></td>
+        <td class="num">${r.mo ? fmt(r.st) : none}</td>
+        <td class="num"><span class="meter"><span class="track"><span class="fill" style="width:${r.v}%"></span></span><span class="val">${r.mo ? r.v.toFixed(1) : "—"}</span></span></td>
+        <td class="num">${r.ib < 0 ? none : r.ib === 0 ? `<span class="dim">0</span>` : fmt(r.ib)}</td>
+        <td class="num">${r.sc < 0 ? none : `<span class="sc ${scClass(r.sc)}"><span class="dot"></span>${r.sc.toFixed(1)}</span>`}</td>
+        <td class="num">${r.lp || none}</td>
+      </tr>`).join("") || `<tr><td colspan="7" class="empty">No projects match those filters.</td></tr>`;
+
+    $("#count").textContent = view.length > RENDER_CAP
+      ? `Showing first ${RENDER_CAP} of ${fmt(view.length)} matches — refine the search to narrow.`
+      : `${fmt(view.length)} project${view.length===1?"":"s"}.`;
+  }
+
+  /* category multi-select: a project matches if it is in ANY selected category */
+  const btn = $("#catBtn"), pop = $("#catPop"), list = $("#catList"), catQ = $("#catQ"), picked = $("#picked");
+  list.innerHTML = [...cats].sort((a, b) => collator.compare(a.name, b.name)).map(c =>
+    `<label><input type="checkbox" value="${esc(c.name)}"><span>${esc(c.name)}</span><span class="n">${c.n}</span></label>`).join("");
+
+  function setCats(names) {
+    state.cats = new Set(names);
+    list.querySelectorAll("input").forEach(i => { i.checked = state.cats.has(i.value); });
+    const n = state.cats.size;
+    btn.textContent = n === 0 ? "All categories" : n === 1 ? "1 category" : `${n} categories`;
+    btn.classList.toggle("on", n > 0);
+    picked.innerHTML = [...state.cats].map(c =>
+      `<button type="button" data-cat="${esc(c)}" aria-label="Remove ${esc(c)}">${esc(c)} ×</button>`).join("")
+      + (n > 1 ? `<button type="button" class="clear">Clear all</button>` : "");
+    render();
+  }
+  function openCats(open) {
+    pop.hidden = !open;
+    btn.setAttribute("aria-expanded", String(open));
+    if (open) { catQ.value = ""; filterCats(); catQ.focus(); }
+  }
+  function filterCats() {
+    const q = catQ.value.trim().toLowerCase();
+    list.querySelectorAll("label").forEach(l => {
+      l.hidden = !l.querySelector("input").value.toLowerCase().includes(q);
+    });
+  }
+  btn.addEventListener("click", () => openCats(pop.hidden));
+  catQ.addEventListener("input", filterCats);
+  list.addEventListener("change", () => setCats([...list.querySelectorAll("input:checked")].map(i => i.value)));
+  picked.addEventListener("click", e => {
+    const b = e.target.closest("button");
+    if (b) setCats(b.dataset.cat === undefined ? [] : [...state.cats].filter(c => c !== b.dataset.cat));
+  });
+  document.addEventListener("pointerdown", e => {
+    if (!pop.hidden && !$("#catFilter").contains(e.target)) openCats(false);
+  });
+  $("#catFilter").addEventListener("keydown", e => {
+    if (e.key === "Escape" && !pop.hidden) { openCats(false); btn.focus(); }
+  });
+
+  markSort(); render();
+
+  /* other filters */
+  let t;
+  $("#q").addEventListener("input", e => { clearTimeout(t); t = setTimeout(() => { state.q = e.target.value; render(); }, 120); });
+  const toggle = (id, key) => $(id).addEventListener("click", () => {
+    state[key] = !state[key];
+    $(id).setAttribute("aria-pressed", String(state[key]));
+    render();
+  });
+  toggle("#fImp", "imp"); toggle("#fSc", "sc"); toggle("#fArch", "arch");
+
+  /* tooltip for chart marks */
+  const tip = $("#tip");
+  document.querySelectorAll("[data-tip]").forEach(el => {
+    el.addEventListener("mousemove", e => { tip.textContent = el.dataset.tip; tip.style.left = e.clientX+"px"; tip.style.top = e.clientY+"px"; tip.style.opacity = "1"; });
+    el.addEventListener("mouseleave", () => { tip.style.opacity = "0"; });
+  });
+
+  /* theme toggle; storage can be unavailable (sandboxed frames, file://) */
+  const store = {
+    get() { try { return localStorage.getItem("obs-theme"); } catch { return null; } },
+    set(v) { try { v ? localStorage.setItem("obs-theme", v) : localStorage.removeItem("obs-theme"); } catch { /* not remembered */ } },
+  };
+  const root = document.documentElement;
+  const saved = store.get();
+  if (saved) root.setAttribute("data-theme", saved);
+  function syncBtn() {
+    const cur = root.getAttribute("data-theme");
+    const dark = cur ? cur === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+    $("#themeIcon").textContent = dark ? "○" : "●";
+    $("#themeLbl").textContent = cur ? cur[0].toUpperCase() + cur.slice(1) : "System";
+  }
+  $("#themeBtn").addEventListener("click", () => {
+    const cur = root.getAttribute("data-theme");
+    const next = cur === "dark" ? "light" : cur === "light" ? "" : "dark";
+    if (next) root.setAttribute("data-theme", next); else root.removeAttribute("data-theme");
+    store.set(next);
+    syncBtn();
+  });
+  syncBtn();
+})();
+</script>
+</body>
+</html>

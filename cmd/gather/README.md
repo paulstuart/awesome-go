@@ -5,8 +5,9 @@ awesome-go `README.md`. It enriches each entry with live GitHub metrics and a
 computed **vitality** score, then writes a deterministic
 [`projects.jsonl`](../../projects.jsonl) at the repository root.
 
-It is an **opt-in** utility, fully isolated from the static-site build and CI.
-It never modifies `README.md`.
+It is an **opt-in** utility: the static-site build and CI never run it, and it
+never modifies `README.md`. The site build only reads the committed
+`projects.jsonl`, to render the [observatory dashboard](#dashboard).
 
 ## Why
 
@@ -94,6 +95,17 @@ jq -c 'select(.license=="MIT" and .vitality_score>80)' projects.jsonl \
 
 # what exists for "queue"?
 grep -i queue projects.jsonl | jq '{name, category, stars, url}'
+```
+
+### Dashboard
+
+The site build renders the dataset as a self-contained page (charts plus a
+searchable, sortable table) via [`pkg/observatory`](../../pkg/observatory). It
+needs no server; open the file directly or host it anywhere static.
+
+```sh
+AWESOME_SKIP_FETCH=1 go run .     # skip the site's own per-repo API calls
+open out/observatory/index.html
 ```
 
 ## Vitality score

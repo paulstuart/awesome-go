@@ -2,6 +2,8 @@ package gather
 
 import (
 	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -191,5 +193,30 @@ func TestCleanDescription(t *testing.T) {
 		if got := cleanDescription(c.name, c.raw); got != c.want {
 			t.Errorf("cleanDescription(%q,%q) = %q, want %q", c.name, c.raw, got, c.want)
 		}
+	}
+}
+
+func TestJSONLRoundTrip(t *testing.T) {
+	want := []EnrichedProject{
+		{Name: "a", URL: "https://github.com/x/a", Description: "<b> & c", ScorecardScore: -1, ImportedBy: -1},
+		{Name: "b", URL: "https://github.com/x/b", MetricsOK: true, Stars: 3, VitalityScore: 41.5},
+	}
+	path := filepath.Join(t.TempDir(), "p.jsonl")
+	if err := WriteJSONL(path, want); err != nil {
+		t.Fatalf("WriteJSONL: %v", err)
+	}
+	got, err := ReadJSONL(path)
+	if err != nil {
+		t.Fatalf("ReadJSONL: %v", err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+
+	if err := os.WriteFile(path, []byte("{\"name\":\"a\"}\n{oops\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadJSONL(path); err == nil {
+		t.Error("expected an error for a malformed record")
 	}
 }

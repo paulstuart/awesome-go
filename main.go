@@ -18,7 +18,9 @@ import (
 	"time"
 
 	"github.com/avelino/awesome-go/pkg/catalog"
+	"github.com/avelino/awesome-go/pkg/gather"
 	"github.com/avelino/awesome-go/pkg/markdown"
+	"github.com/avelino/awesome-go/pkg/observatory"
 	cp "github.com/otiai10/copy"
 
 	"github.com/PuerkitoBio/goquery"
@@ -32,6 +34,7 @@ type SitemapData struct {
 
 // Source files
 const readmePath = "README.md"
+const datasetPath = "projects.jsonl" // written by cmd/gather
 
 // This files should be copied 'as is' to outDir directory
 var staticFiles = []string{
@@ -61,6 +64,7 @@ var tpl = template.Must(
 const outDir = "out/" // NOTE: trailing slash is required
 
 var outIndexFile = filepath.Join(outDir, "index.html")
+var outObservatoryFile = filepath.Join(outDir, "observatory", "index.html")
 var outSitemapFile = filepath.Join(outDir, "sitemap.xml")
 
 func main() {
@@ -112,6 +116,10 @@ func buildStaticSite() error {
 
 	if err := renderSitemap(categories, projects); err != nil {
 		return fmt.Errorf("render sitemap: %w", err)
+	}
+
+	if err := renderObservatory(datasetPath, outObservatoryFile); err != nil {
+		return fmt.Errorf("render observatory: %w", err)
 	}
 
 	for _, srcFilename := range staticFiles {
@@ -194,6 +202,27 @@ func renderCategories(categories map[string]catalog.Category) error {
 	}
 
 	return nil
+}
+
+// renderObservatory builds the project dashboard from the committed dataset. It
+// makes no network calls; refresh the data with cmd/gather.
+func renderObservatory(srcFilename, outFilename string) error {
+	projects, err := gather.ReadJSONL(srcFilename)
+	if err != nil {
+		return err
+	}
+
+	buf := bytes.NewBuffer(nil)
+	if err := observatory.Render(buf, projects); err != nil {
+		return err
+	}
+
+	if err := mkdirAll(filepath.Dir(outFilename)); err != nil {
+		return err
+	}
+
+	fmt.Printf("Write Observatory file: %s\n", outFilename)
+	return os.WriteFile(outFilename, buf.Bytes(), 0644)
 }
 
 func renderSitemap(categories map[string]catalog.Category, projects []*catalog.Project) error {

@@ -2,7 +2,9 @@ package gather
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -122,4 +124,27 @@ func WriteJSONL(path string, projects []EnrichedProject) error {
 	}
 
 	return nil
+}
+
+// ReadJSONL loads a dataset written by WriteJSONL.
+func ReadJSONL(path string) ([]EnrichedProject, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open dataset: %w", err)
+	}
+	defer f.Close()
+
+	var projects []EnrichedProject
+	dec := json.NewDecoder(f)
+	for {
+		var p EnrichedProject
+		err := dec.Decode(&p)
+		if errors.Is(err, io.EOF) {
+			return projects, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("decode %s record %d: %w", path, len(projects)+1, err)
+		}
+		projects = append(projects, p)
+	}
 }
