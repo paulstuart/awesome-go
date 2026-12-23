@@ -1,0 +1,51 @@
+# Fork only: hosts the observatory dashboard on GitHub Pages. Upstream deploys
+# the whole site, dashboard included, through site-deploy.yaml.
+name: observatory-pages
+
+on:
+  push:
+    branches:
+      - main
+      - complete-vitality
+    paths:
+      - projects.jsonl
+      - metrics.tsv
+      - pkg/**
+      - main.go
+      - go.mod
+      - .github/workflows/observatory-pages.yaml
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.repository == 'paulstuart/awesome-go'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Build
+        run: go run .
+        env:
+          AWESOME_SKIP_FETCH: "1"
+      - uses: actions/configure-pages@v6
+      # Only the dashboard, not a second copy of awesome-go.com.
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: out/observatory
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v5
