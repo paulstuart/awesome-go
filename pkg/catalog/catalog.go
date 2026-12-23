@@ -99,6 +99,12 @@ func ParseRepoURL(rawURL string) (host, owner, repo string, ok bool) {
 		return "", "", "", false
 	}
 
+	// These URLs become links on generated pages, and a script URL can carry
+	// an allowed host: javascript://github.com/a/b%0aalert(1).
+	if u.Scheme != "https" && u.Scheme != "http" {
+		return "", "", "", false
+	}
+
 	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
 
 	switch u.Hostname() {

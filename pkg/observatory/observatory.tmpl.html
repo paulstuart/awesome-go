@@ -321,6 +321,7 @@
   const compact = (n) => n >= 1e6 ? (n/1e6).toFixed(2)+"M" : n >= 1e3 ? (n/1e3).toFixed(n>=1e4?0:1)+"k" : ""+n;
   const ENT = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
   const esc = (s) => String(s).replace(/[&<>"']/g, c => ENT[c]);
+  const safeUrl = (u) => /^https?:\/\//i.test(u) ? esc(u) : "#";
   const collator = new Intl.Collator("en", { sensitivity: "base", numeric: true });
 
   $("#q").placeholder = `Search ${fmt(stats.total)} projects by name, description, category…`;
@@ -412,13 +413,13 @@
     }).sort(compare);
 
     $("#body").innerHTML = view.slice(0, RENDER_CAP).map(r => `<tr>
-        <td><div class="proj"><span class="nm"><a href="${esc(r.u)}" target="_blank" rel="noopener">${esc(r.n)}</a>${r.ar ? ` <span class="arch">archived</span>` : ""}</span><span class="ds">${esc(r.d)}</span></div></td>
+        <td><div class="proj"><span class="nm"><a href="${safeUrl(r.u)}" target="_blank" rel="noopener">${esc(r.n)}</a>${r.ar ? ` <span class="arch">archived</span>` : ""}</span><span class="ds">${esc(r.d)}</span></div></td>
         <td><span class="cat-pill">${esc(r.c)}</span></td>
         <td class="num">${r.mo ? fmt(r.st) : none}</td>
         <td class="num"><span class="meter"><span class="track"><span class="fill" style="width:${r.v}%"></span></span><span class="val">${r.mo ? r.v.toFixed(1) : "—"}</span></span></td>
         <td class="num">${r.ib < 0 ? none : r.ib === 0 ? `<span class="dim">0</span>` : fmt(r.ib)}</td>
         <td class="num">${r.sc < 0 ? none : `<span class="sc ${scClass(r.sc)}"><span class="dot"></span>${r.sc.toFixed(1)}</span>`}</td>
-        <td class="num">${r.lp || none}</td>
+        <td class="num">${esc(r.lp) || none}</td>
       </tr>`).join("") || `<tr><td colspan="7" class="empty">No projects match those filters.</td></tr>`;
 
     $("#count").textContent = view.length > RENDER_CAP

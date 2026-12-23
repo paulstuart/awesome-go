@@ -389,3 +389,15 @@ func TestExtractCategories_TitleIsFirstLinkOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestParseRepoURL_RejectsNonHTTPSchemes(t *testing.T) {
+	for _, raw := range []string{
+		"javascript://github.com/a/b%0aalert(1)",
+		"data://gitlab.com/a/b",
+		"//github.com/a/b",
+	} {
+		if _, _, _, ok := ParseRepoURL(raw); ok {
+			t.Errorf("ParseRepoURL(%q) accepted a non-http(s) URL", raw)
+		}
+	}
+}
