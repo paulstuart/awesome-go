@@ -1,11 +1,6 @@
 package gather
 
 import (
-	"encoding/json"
-	"errors"
-	"fmt"
-	"io"
-	"os"
 	"sort"
 	"strings"
 	"time"
@@ -105,46 +100,4 @@ func cleanDescription(name, raw string) string {
 	desc = strings.TrimPrefix(desc, strings.TrimSpace(name))
 	desc = strings.TrimLeft(desc, " -–—:\t")
 	return strings.TrimSpace(desc)
-}
-
-// WriteJSONL writes projects as newline-delimited JSON to path. One object per
-// line (not a formatted array) minimizes git merge conflicts.
-func WriteJSONL(path string, projects []EnrichedProject) error {
-	f, err := os.Create(path)
-	if err != nil {
-		return fmt.Errorf("create %s: %w", path, err)
-	}
-	defer f.Close()
-
-	enc := json.NewEncoder(f)
-	for _, p := range projects {
-		if err := enc.Encode(p); err != nil {
-			return fmt.Errorf("encode %s: %w", p.URL, err)
-		}
-	}
-
-	return nil
-}
-
-// ReadJSONL loads a dataset written by WriteJSONL.
-func ReadJSONL(path string) ([]EnrichedProject, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, fmt.Errorf("open dataset: %w", err)
-	}
-	defer f.Close()
-
-	var projects []EnrichedProject
-	dec := json.NewDecoder(f)
-	for {
-		var p EnrichedProject
-		err := dec.Decode(&p)
-		if errors.Is(err, io.EOF) {
-			return projects, nil
-		}
-		if err != nil {
-			return nil, fmt.Errorf("decode %s record %d: %w", path, len(projects)+1, err)
-		}
-		projects = append(projects, p)
-	}
 }

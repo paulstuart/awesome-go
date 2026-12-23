@@ -1,5 +1,5 @@
-// Package observatory renders the projects.jsonl dataset as a single,
-// self-contained HTML dashboard: charts plus a searchable, sortable table.
+// Package observatory renders the cmd/gather dataset as a single, self-contained
+// HTML dashboard: charts plus a searchable, sortable table.
 //
 // The page embeds its data, so it needs no backend and works from any static
 // host or straight from disk.

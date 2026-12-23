@@ -196,27 +196,74 @@ func TestCleanDescription(t *testing.T) {
 	}
 }
 
-func TestJSONLRoundTrip(t *testing.T) {
+func TestDatasetRoundTrip(t *testing.T) {
 	want := []EnrichedProject{
 		{Name: "a", URL: "https://github.com/x/a", Description: "<b> & c", ScorecardScore: -1, ImportedBy: -1},
-		{Name: "b", URL: "https://github.com/x/b", MetricsOK: true, Stars: 3, VitalityScore: 41.5},
+		{Name: "b", URL: "https://github.com/x/b", License: "MIT", MetricsOK: true, Stars: 3, VitalityScore: 41.5, LastPushedAt: "2026-01-02T03:04:05Z"},
 	}
-	path := filepath.Join(t.TempDir(), "p.jsonl")
-	if err := WriteJSONL(path, want); err != nil {
-		t.Fatalf("WriteJSONL: %v", err)
+	dir := t.TempDir()
+	catalogPath, metricsPath := filepath.Join(dir, "p.jsonl"), filepath.Join(dir, "m.tsv")
+	if err := WriteDataset(catalogPath, metricsPath, want); err != nil {
+		t.Fatalf("WriteDataset: %v", err)
 	}
-	got, err := ReadJSONL(path)
+	got, err := ReadDataset(catalogPath, metricsPath)
 	if err != nil {
-		t.Fatalf("ReadJSONL: %v", err)
+		t.Fatalf("ReadDataset: %v", err)
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
+}
 
-	if err := os.WriteFile(path, []byte("{\"name\":\"a\"}\n{oops\n"), 0o600); err != nil {
-		t.Fatal(err)
+// The point of two files: a metrics refresh must not touch the catalog.
+func TestDatasetMetricsStayOutOfCatalog(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name string, p EnrichedProject) (catalogFile, metricsFile string) {
+		t.Helper()
+		c, m := filepath.Join(dir, name+".jsonl"), filepath.Join(dir, name+".tsv")
+		if err := WriteDataset(c, m, []EnrichedProject{p}); err != nil {
+			t.Fatalf("WriteDataset: %v", err)
+		}
+		cb, _ := os.ReadFile(c)
+		mb, _ := os.ReadFile(m)
+		return string(cb), string(mb)
 	}
-	if _, err := ReadJSONL(path); err == nil {
-		t.Error("expected an error for a malformed record")
+	before := EnrichedProject{Name: "a", URL: "https://github.com/x/a", Stars: 1}
+	after := before
+	after.Stars, after.VitalityScore, after.LastPushedAt = 2, 50, "2026-01-02T03:04:05Z"
+
+	c1, m1 := write("before", before)
+	c2, m2 := write("after", after)
+	if c1 != c2 {
+		t.Errorf("catalog changed with the metrics:\n%s%s", c1, c2)
+	}
+	if m1 == m2 {
+		t.Error("metrics file did not change")
+	}
+}
+
+func TestReadDatasetRejectsBadInput(t *testing.T) {
+	const catalogLine = `{"name":"a","url":"u"}` + "\n"
+	for name, tc := range map[string]struct{ catalog, metrics, wantErr string }{
+		"malformed catalog":  {"{oops\n", "url\tstars\nu\t1\n", "record 1"},
+		"missing metrics":    {catalogLine, "url\tstars\nother\t1\n", "no metrics for u"},
+		"unknown column":     {catalogLine, "url\tstarz\nu\t1\n", "starz"},
+		"bad number":         {catalogLine, "url\tstars\nu\tmany\n", "stars"},
+		"no url column":      {catalogLine, "stars\n1\n", "url"},
+		"wrong column count": {catalogLine, "url\tstars\nu\n", "wrong number of fields"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			c, m := filepath.Join(dir, "c"), filepath.Join(dir, "m")
+			for path, content := range map[string]string{c: tc.catalog, m: tc.metrics} {
+				if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err := ReadDataset(c, m)
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("err = %v, want it to mention %q", err, tc.wantErr)
+			}
+		})
 	}
 }

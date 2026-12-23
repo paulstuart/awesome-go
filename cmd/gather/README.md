@@ -3,11 +3,12 @@
 `gather` builds an offline, searchable dataset of every project listed in the
 awesome-go `README.md`. It enriches each entry with live GitHub metrics and a
 computed **vitality** score, then writes a deterministic
-[`projects.jsonl`](../../projects.jsonl) at the repository root.
+[`projects.jsonl`](../../projects.jsonl) and [`metrics.tsv`](../../metrics.tsv)
+at the repository root.
 
 It is an **opt-in** utility: the static-site build and CI never run it, and it
 never modifies `README.md`. The site build only reads the committed
-`projects.jsonl`, to render the [observatory dashboard](#dashboard).
+dataset, to render the [observatory dashboard](#dashboard).
 
 ## Why
 
@@ -36,17 +37,27 @@ go run ./cmd/gather -dry-run
 | Flag       | Default          | Description                                                        |
 | ---------- | ---------------- | ----------------------------------------------------------------- |
 | `-readme`  | `README.md`      | Path to the awesome-go README.                                    |
-| `-out`     | `projects.jsonl` | Path to write the JSONL dataset.                                  |
+| `-out`     | `projects.jsonl` | Path to write the project catalog (JSON Lines).                   |
+| `-metrics` | `metrics.tsv`    | Path to write the project metrics (tab-separated).                |
 | `-batch`   | `50`             | Repositories per GraphQL request.                                 |
 | `-dry-run` | `false`          | Parse and report only; skip the network.                          |
 | `-enrich`  | `false`          | Also fetch adoption signals (imported-by + Scorecard) — see below. |
 
 ## Output schema
 
-One JSON object per line (JSON Lines), sorted by `url` for deterministic,
-merge-friendly diffs. One object per line means a metric refresh changes only
-the lines that actually moved, which git deltas cheaply — do **not** commit a
-compressed variant, which defeats that.
+The dataset is two files, joined on `url` and sorted by it:
+
+- `projects.jsonl` says what each project is, one JSON object per line. It holds
+  the fields from `name` to `repo`, plus `license`, `archived`, `is_fork`, and
+  `created_at`.
+- `metrics.tsv` holds every other field, one tab-separated row per project, with
+  a header row.
+
+A refresh changes the metrics of nearly every project, so keeping them apart
+leaves the `projects.jsonl` diff showing only real changes to the list, and TSV
+keeps the churning part small because it does not repeat field names. Commit
+both files together, and do **not** commit a compressed variant: git already
+deltas plain text cheaply.
 
 | Field            | Type    | Notes                                                  |
 | ---------------- | ------- | ------------------------------------------------------ |
@@ -88,13 +99,29 @@ metrics; they are still present in the dataset with their catalog fields.
 
 ### Querying
 
+Each file works on its own with everyday tools:
+
+```sh
+# what exists for "queue"?
+grep -i queue projects.jsonl | jq '{name, category, url}'
+
+# one project's metrics, a line per field
+awk -F'\t' 'NR==1 {split($0, h)} $1 ~ /stretchr\/testify$/ {for (i in h) print h[i], $i}' metrics.tsv
+```
+
+To filter on both, join them with `sqlite3`. Imported columns are text, so add
+`+` to compare or sort them as numbers:
+
 ```sh
 # every actively-maintained MIT-licensed project, most vital first
-jq -c 'select(.license=="MIT" and .vitality_score>80)' projects.jsonl \
-  | jq -s 'sort_by(-.vitality_score)[] | {name, stars, vitality_score, url}'
-
-# what exists for "queue"?
-grep -i queue projects.jsonl | jq '{name, category, stars, url}'
+sqlite3 -cmd '.mode tabs' -cmd '.import metrics.tsv metrics' -cmd '.mode box' :memory: "
+  WITH projects AS (
+    SELECT value ->> 'url' AS url, value ->> 'name' AS name, value ->> 'license' AS license
+    FROM json_each('[' || rtrim(replace(readfile('projects.jsonl'), char(10), ','), ',') || ']')
+  )
+  SELECT name, stars, vitality_score, url FROM projects JOIN metrics USING (url)
+  WHERE license = 'MIT' AND +vitality_score > 80
+  ORDER BY +vitality_score DESC LIMIT 20"
 ```
 
 ### Dashboard
@@ -199,8 +226,9 @@ link/category extraction. On top of that it adds:
   concurrently.
 - [`imports.go`](../../pkg/gather/imports.go) — loads precomputed deps.dev
   import counts (see [`imports.sql`](imports.sql)) for the `-imports` override.
-- [`writer.go`](../../pkg/gather/writer.go) — assembly, deterministic sort, and
-  the JSONL writer.
+- [`writer.go`](../../pkg/gather/writer.go) — assembly and deterministic sort.
+- [`dataset.go`](../../pkg/gather/dataset.go) — reads and writes the two dataset
+  files.
 
 ## Regenerating
 

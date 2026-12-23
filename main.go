@@ -34,7 +34,10 @@ type SitemapData struct {
 
 // Source files
 const readmePath = "README.md"
-const datasetPath = "projects.jsonl" // written by cmd/gather
+
+// Dataset written by cmd/gather
+const catalogPath = "projects.jsonl"
+const metricsPath = "metrics.tsv"
 
 // This files should be copied 'as is' to outDir directory
 var staticFiles = []string{
@@ -118,7 +121,7 @@ func buildStaticSite() error {
 		return fmt.Errorf("render sitemap: %w", err)
 	}
 
-	if err := renderObservatory(datasetPath, outObservatoryFile); err != nil {
+	if err := renderObservatory(outObservatoryFile); err != nil {
 		return fmt.Errorf("render observatory: %w", err)
 	}
 
@@ -206,8 +209,8 @@ func renderCategories(categories map[string]catalog.Category) error {
 
 // renderObservatory builds the project dashboard from the committed dataset. It
 // makes no network calls; refresh the data with cmd/gather.
-func renderObservatory(srcFilename, outFilename string) error {
-	projects, err := gather.ReadJSONL(srcFilename)
+func renderObservatory(outFilename string) error {
+	projects, err := gather.ReadDataset(catalogPath, metricsPath)
 	if err != nil {
 		return err
 	}
