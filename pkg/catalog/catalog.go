@@ -92,6 +92,13 @@ func LoadFromReadme(readmePath string) (map[string]Category, []*Project, error) 
 	return categories, projects, nil
 }
 
+// isHTTP reports whether u is an http(s) URL. Checking the host is not enough,
+// since a script URL can carry an allowed one:
+// javascript://github.com/a/b%0aalert(1).
+func isHTTP(u *url.URL) bool {
+	return u.Scheme == "https" || u.Scheme == "http"
+}
+
 // ParseRepoURL extracts host, owner, and repo from a GitHub or GitLab URL.
 func ParseRepoURL(rawURL string) (host, owner, repo string, ok bool) {
 	u, err := url.Parse(rawURL)
@@ -99,9 +106,7 @@ func ParseRepoURL(rawURL string) (host, owner, repo string, ok bool) {
 		return "", "", "", false
 	}
 
-	// These URLs become links on generated pages, and a script URL can carry
-	// an allowed host: javascript://github.com/a/b%0aalert(1).
-	if u.Scheme != "https" && u.Scheme != "http" {
+	if !isHTTP(u) {
 		return "", "", "", false
 	}
 
@@ -196,6 +201,10 @@ func extractCategory(doc *goquery.Document, selector string) (*Category, error) 
 			// The entry is the first link; later ones belong to the description.
 			selLink := selLi.Find("a").First()
 			linkURL, _ := selLink.Attr("href")
+			// Templates put this straight into an href, so let only web links by.
+			if u, err := url.Parse(linkURL); err != nil || !isHTTP(u) {
+				linkURL = ""
+			}
 			link := Link{
 				Title: selLink.Text(),
 				// FIXME(kazhuravlev): Title contains only title but

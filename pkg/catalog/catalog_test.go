@@ -401,3 +401,29 @@ func TestParseRepoURL_RejectsNonHTTPSchemes(t *testing.T) {
 		}
 	}
 }
+
+func TestExtractCategories_DropsNonHTTPLinks(t *testing.T) {
+	path := writeReadme(t, `# Awesome Go
+
+## Contents
+
+- [Awesome Go](#awesome-go)
+  - [Validation](#validation)
+
+## Validation
+
+- [bad](<javascript://github.com/a/b%0aalert(1)>) - Script link.
+- [plain](http://example.com/x) - Not a repository.
+`)
+	categories, projects, err := LoadFromReadme(path)
+	if err != nil {
+		t.Fatalf("LoadFromReadme: %v", err)
+	}
+	links := categories["#validation"].Links
+	if len(links) != 2 || links[0].URL != "" || links[1].URL != "http://example.com/x" {
+		t.Errorf("links = %+v, want the script URL blanked and the http URL kept", links)
+	}
+	if len(projects) != 0 {
+		t.Errorf("projects = %+v, want none", projects)
+	}
+}
